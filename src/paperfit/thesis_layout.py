@@ -8,7 +8,7 @@ import re
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from lxml import etree
-from . import style_extraction as sx, templates
+from . import style_extraction as sx, templates, front_structures as fs
 from .runtime import staging
 
 SCHEMA = 'paperfit-thesis-layout/1'
@@ -39,7 +39,8 @@ def role_rows(ref):
     rows = []
     for section, (_, blocks) in enumerate(ref.section_blocks()[:2], 1):
         zone = None
-        for p in blocks:
+        paragraphs = [p for block in blocks for p in (fs.toc_paragraphs(block) if section==2 and block.tag==Q('sdt') else [block])]
+        for p in paragraphs:
             if p.tag != Q('p') or not sx.txt(p).strip():
                 continue
             name = key(ref.name(ref.sid(p)))
@@ -50,6 +51,7 @@ def role_rows(ref):
                 if role is None and name == 'title':
                     role = 'cover_title'
             else:
+                if p.getparent().tag==Q('sdtContent'):zone='toc'
                 if re.fullmatch(r'toc[1-3]', name):
                     role = name
                 elif key(text) in ('摘要', 'abstract', '目录', 'contents', 'tableofcontents'):
@@ -75,8 +77,15 @@ def sections(ref):
         check(cols is None or (cols.get(Q('num'), '1') == '1' and not len(cols)), '不支持多栏模板。')
         check(sx.child(se, 'titlePg') is None, '暂不支持首页特殊页眉页脚。')
         if section < 2:
-            check(all(b.tag == Q('p') for b in blocks), '封面和前置页仅支持普通段落，不复制表格或内容控件。')
-            check(not any(b.xpath('.//w:drawing|.//w:object|.//w:pict|.//w:sdt|.//w:ins|.//w:del', namespaces=sx.NS) for b in blocks), '封面或前置页存在复杂对象，暂不支持。')
+            allowed = {Q('p'), Q('tbl') if section==0 else Q('sdt')}
+            check(all(b.tag in allowed for b in blocks), '封面或前置页含不支持的结构。')
+            check(not any(b.xpath('.//w:drawing|.//w:object|.//w:pict|.//w:sdt|.//w:ins|.//w:del|.//w:altChunk', namespaces=sx.NS) for b in blocks), '封面或前置页存在复杂对象，暂不支持。')
+            if section==0:
+                fs.cover_table(blocks)
+            else:
+                controls=[b for b in blocks if b.tag==Q('sdt')]
+                check(len(controls)<=1, '仅支持一个前置页原生目录控件。')
+                for b in controls:fs.toc_paragraphs(b)
     return items
 
 
@@ -132,7 +141,13 @@ def inspect(reference):
     for i, (_, _, role) in enumerate(rows):
         if role:
             suggestions.setdefault(role, []).append(i)
+    table = fs.cover_table(items[0][1])
+    table_review = None if table is None else {'geometry':table[0],
+                    'rows':[[sx.txt(p)[:160] for p in pair] for pair in table[1]],
+                    'approved':False}
     return {'schema':REVIEW, 'source_sha256':sx.digest(Path(reference).read_bytes()),
+            'cover_table_review':table_review,
+            'native_toc_control':any(b.tag==Q('sdt') for b in items[1][1]),
             'review_status':'REVIEW_REQUIRED', 'role_samples':suggestions,
             'paragraphs':[{'index':i,'section':n,'style':ref.name(ref.sid(p)),
                            'preview':sx.txt(p)[:160],'suggested_role':r} for i,(n,p,r) in enumerate(rows)],
@@ -186,6 +201,18 @@ def learn(reference, name, review, root=None):
         check(all(x==samples[0] for x in samples), '同一角色存在不同样式，请选定代表段落：'+role)
         formats[role]=samples[0]
     geos=[geometry(se) for se,_ in items]
+    table = fs.cover_table(items[0][1])
+    table_layout = None
+    if table is not None:
+        approval = review.get('cover_table_review')
+        check(isinstance(approval,dict) and approval.get('approved') is True and approval.get('geometry')==table[0], '请先确认封面双列字段表的用途及几何。')
+        check('cover_field' not in mapping, '暂不支持同时含普通字段段落及字段表的封面。')
+        column_styles=[]
+        for column in range(2):
+            samples=[sample_style(ref,pair[column],fonts) for pair in table[1]]
+            check(all(x==samples[0] for x in samples), '封面字段表同列样式不一致，暂不支持。')
+            column_styles.append(samples[0])
+        table_layout={'geometry':table[0],'formats':column_styles}
     page_formats=[]
     for i,(se,_) in enumerate(items):
         pn=sx.child(se,'pgNumType')
@@ -214,6 +241,11 @@ def learn(reference, name, review, root=None):
             warnings.append('未迁移封面或前置页中的额外页眉页脚内容。')
     layout={'schema':SCHEMA,'geometry':geos,'page_formats':page_formats,'formats':formats,
             'unmapped_front_paragraphs':len(rows)-len(used),'warnings':warnings}
+    if table_layout is not None:
+        layout['cover_table']=table_layout
+        warnings.append('封面字段表按已观察列宽和显式边框重建；行高、单元格边距与表格样式继承未迁移。')
+    if any(b.tag==Q('sdt') for b in items[1][1]):
+        warnings.append('目录控件仅提供文字样式样本；新稿生成独立原生 TOC 域，不复制原控件和目录缓存。')
     validate_layout(layout)
     check(sx.digest(reference.read_bytes())==sha,'参考文档在学习期间发生变化。')
     item={'schema':templates.SCHEMA,'name':templates.name_key(name),'profile':body,'thesis_layout':layout,
@@ -235,7 +267,15 @@ def validate_layout(layout):
     check(isinstance(pages,list) and len(pages)==3 and pages[0] is None and pages[1] in ('upperRoman','lowerRoman','decimal') and pages[2]=='decimal','模板页码规则不正确。')
     fmt=layout.get('formats')
     check(isinstance(fmt,dict) and set(fmt)<=COVER|FRONT|set(STORIES) and 'cover_title' in fmt,'模板角色不正确。')
-    for definition in fmt.values():
+    table=layout.get('cover_table')
+    column_formats=[]
+    if table is not None:
+        check(isinstance(table,dict) and set(table)=={'geometry','formats'}, '封面表格模板无效。')
+        geo=layout['geometry'][0];m=geo['pgMar'];w=int(geo['pgSz']['w'])-sum(int(m[k]) for k in ('left','right','gutter'))
+        fs.validate_geometry(table['geometry'],w)
+        column_formats=table['formats']
+        check(isinstance(column_formats,list) and len(column_formats)==2 and 'cover_field' not in fmt, '封面表格角色无效。')
+    for definition in [*fmt.values(),*column_formats]:
         check(isinstance(definition,dict) and set(definition)=={'p','r'},'模板格式不正确。')
         for side,keys,attrs in [('p',P,sx.P_ATTR),('r',R,sx.R_ATTR)]:
             values=definition[side]
@@ -246,7 +286,7 @@ def validate_layout(layout):
         check(set(fonts)<={'ascii','hAnsi','eastAsia','cs'} and all(fonts.get(k) for k in ('ascii','hAnsi','eastAsia')) and 12<=int(r['sz']['val'])<=144,'模板字体或字号不正确。')
 
 
-def apply(source, output, layout):
+def apply(source, output, layout, *, cover_fields=None):
     """Apply to freshly assembled PaperFit thesis only; body already styled."""
     source,output=Path(source),Path(output)
     check(source.resolve()!=output.resolve() and output.suffix.lower()=='.docx' and not output.exists(), '请使用新的输出文件。')
@@ -274,7 +314,24 @@ def apply(source, output, layout):
             if pp is None:pp=sx.elt('pPr');p.insert(0,pp)
             sx.set_ordered(pp,sx.elt('pStyle',{'val':sid}))
         applied[role]+=1
-    for _,p,role in rows:apply_role(p,role)
+    field_paragraphs=[p for section,p,role in rows if section==1 and role=='cover_field']
+    table=layout.get('cover_table')
+    table_status='NOT_REQUESTED'
+    if table is not None:
+        check(isinstance(cover_fields,list), '封面表格需要新稿的实际字段数据。')
+        check(len(cover_fields)==len(field_paragraphs) and all(isinstance(x,dict) and set(x)=={'label','value'} and all(isinstance(v,str) for v in x.values()) for x in cover_fields), '新稿封面字段与已生成内容不匹配。')
+        check([sx.txt(p) for p in field_paragraphs]==[x['label']+'：'+x['value'] for x in cover_fields], '新稿封面字段内容校验失败。')
+        if cover_fields:
+            style_ids=['PFTemplateCoverTableLabel','PFTemplateCoverTableValue']
+            for sid,definition in zip(style_ids,table['formats'],strict=True):
+                check(sid not in ref.st,'目标表格样式冲突。')
+                sx.new_style(styles,sid,sid,definition['p'],definition['r'])
+            node=fs.make_cover_table(table['geometry'],cover_fields,style_ids)
+            field_paragraphs[0].addprevious(node)
+            for p in field_paragraphs:p.getparent().remove(p)
+            table_status='APPLIED'
+    for _,p,role in rows:
+        if table is None or role!='cover_field':apply_role(p,role)
     for level in (1,2,3):
         role='toc'+str(level)
         sid=next((k for k in ref.st if key(ref.name(k))==role),None)
@@ -314,5 +371,5 @@ def apply(source, output, layout):
         check([etree.tostring(b,method='c14n') for b in after.section_blocks()[2][1]]==original_body,'正文回读校验失败。')
         check(sx.digest(source.read_bytes())==source_hash and not output.exists(),'原件或输出路径发生变化。');staged.replace(output)
     return {'status':'PASS','scope':'reviewed front matter and three-section layout; body preserved',
-            'roles_applied':dict(applied),'generic_roles':sorted(missing),'unchanged_parts':len(ref.pkg)-len(changed),
+            'roles_applied':dict(applied),'generic_roles':sorted(missing),'cover_table':table_status,'unchanged_parts':len(ref.pkg)-len(changed),
             'body_xml_preserved':True,'reference_warnings':layout['warnings'], 'unmapped_front_paragraphs':layout['unmapped_front_paragraphs'], 'desktop_word':'NOT_RUN'}

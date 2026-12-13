@@ -77,7 +77,7 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
             staged = assembled
             if learned and "thesis_layout" in learned:
                 styled_thesis = Path(td) / "styled-thesis.docx"
-                thesis_report["learned_layout"] = thesis_layout.apply(assembled, styled_thesis, learned["thesis_layout"])
+                thesis_report["learned_layout"] = thesis_layout.apply(assembled, styled_thesis, learned["thesis_layout"], cover_fields=spec["thesis"]["cover"].get("fields", []))
                 thesis_report["sections"] = ["cover", "front_" + learned["thesis_layout"]["page_formats"][1], "body_decimal"]
                 gate = crossref_gate.require_complete(styled_thesis)
                 thesis_report["cross_reference_audit"] = gate
