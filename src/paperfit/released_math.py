@@ -8,7 +8,7 @@ from importlib.metadata import PackageNotFoundError, version
 from io import BytesIO
 from copy import copy
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from .runtime import staging, math_collection
 from zipfile import ZipFile, ZIP_DEFLATED
 import posixpath
 
@@ -158,10 +158,10 @@ def prepare(equations):
                 "latex": key[0],
                 "inline": key[1],
             }
-    with TemporaryDirectory() as folder:
+    with staging() as folder:
         donor = Path(folder) / "objects.docx"
         try:
-            build_docx(list(cases.values()), donor)
+            render_report = math_collection(list(cases.values()), donor)
         except ValueError as exc:
             raise ValueError("Formula " + str(exc).removeprefix("Case ")) from exc
         with ZipFile(donor) as z:
@@ -192,3 +192,7 @@ def prepare(equations):
                 )
     for item in equations:
         item.update(prepared[(item["latex"], item["inline"])])
+    measurements = {key: row for key, row in zip(cases, render_report["formulas"], strict=True)}
+    render_report["formulas"] = [{**measurements[(item["latex"], item["inline"])], "id": item["id"]}
+                                 for item in equations]
+    return render_report

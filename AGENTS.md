@@ -15,3 +15,7 @@ PaperFit is a local formatting skill, independent of the model provider. Follow 
 - 环境预检必须实际执行，不以 PATH 命中或软件包存在判为可用。工作/缓存/临时目录使用经授权的路径及正常安装机制，保留原子提交与清理语义。权限错误按宿主正式审批处理，不修改 ACL、关闭或规避沙箱、降低 TeX 安全设置、全局 monkey patch。对同一根因最多一次有实际条件变化的重试。
 - 生成阶段不强制启动 Word/MathType；独立受控桌面验收不得终止用户已有 Word 进程。禁止正式文档使用测试预览、未经验证的手工绘图或静默公式降级。分别记录环境、MTEF、原生结构、初始预览、桌面编辑状态；旧的 Linux PASS 不覆盖新 Windows 缺陷。
 - 不提交原始私人 Harness 日志、测试 Word 或本机路径、账户/系统标识。只记录去标识化的技术现象、证据范围、合成复现输入和测试门槛；上游公开仓库的修复和发布另行授权。
+
+## 0.1.0.dev3 runtime baseline
+
+The active diagnostic/worker layer is implemented in `src/paperfit/runtime.py` and `_math_worker.py`. Read docs/RUNTIME.md before modifying it. Own staging uses normal private authorized workspace semantics; on Windows do not pass 0o700 (Python 3.12.4 introduced special ACL semantics). The installed upstream writer still uses its own tempfile; preserve and actually test that behavior, and fail closed if blocked. Do not monkey patch it. The worker checks native payload equality and preview ink/extent, not visual equivalence. No user-facing claim of Windows compatibility or automatic renderer fallback until actual acceptance. All official source and binary encoder identities remain pinned.

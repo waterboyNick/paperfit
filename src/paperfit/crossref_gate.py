@@ -242,10 +242,10 @@ def repair(source,candidate,reviewed):
     generated=plan(source)
     for key in ('source_sha256','tokens','preserve_tabs','hyperlink_refs'):
         if reviewed.get(key)!=generated[key]: raise ValueError('Review plan differs from current source scan: '+key)
-    from tempfile import TemporaryDirectory
+    from .runtime import staging
     candidate=Path(candidate)
     if candidate.exists():raise ValueError('Output already exists')
-    with TemporaryDirectory(dir=candidate.parent) as td:
+    with staging(candidate.parent) as td:
         stage=Path(td)/'candidate.docx'; result=convert_numbering(source,stage,reviewed)
         result['cross_reference_audit']=require_complete(stage)
         with ZipFile(source) as a, ZipFile(stage) as b:

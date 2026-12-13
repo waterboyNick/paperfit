@@ -2,8 +2,9 @@
 Supports bracket-number, first-appearance CSL styles and preserves reference emphasis.
 """
 from __future__ import annotations
-import copy, hashlib, json, re, shutil, subprocess, tempfile, unicodedata
+import copy, hashlib, json, re, shutil, subprocess, unicodedata
 from pathlib import Path
+from .runtime import staging
 from lxml import etree
 from .citation_keys import citation_keys, cluster_key, validate_rendered_cluster
 
@@ -110,7 +111,7 @@ def prepare(spec,metadata,style):
     render_rows=rows
     groups=citation_groups(spec)
     # Minimal synthetic document containing citation keys only. No manuscript text or formula conversion.
-    with tempfile.TemporaryDirectory() as td:
+    with staging() as td:
         bp=Path(td)/'refs.json';bp.write_text(json.dumps(render_rows,ensure_ascii=False),encoding='utf-8')
         # The first singleton pass fixes numbering; the second renders real groups.
         probes=[(k,) for k in order]+groups

@@ -4,8 +4,8 @@ from __future__ import annotations
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
+from .runtime import staging
 import re
-import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from lxml import etree as E
@@ -306,7 +306,7 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
     geometry = geometry_change(doc,geo) if page_layout else {}
     require(neutral(original,changed,geometry)==neutral(doc,changed,geometry), '非排版 XML 结构发生变化，拒绝输出。')
     output.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as td:
+    with staging(output.parent) as td:
         staged=Path(td)/'reformatted.docx'
         with ZipFile(staged,'w',ZIP_DEFLATED) as z:
             for n,b in ref.pkg.items():

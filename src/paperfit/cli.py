@@ -3,14 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import sys
-import tempfile
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from zipfile import ZipFile
 
-from . import __version__, bibliography, crossref_gate, released_math, style_extraction, templates, word_engine, reformat
+from . import runtime
 
 def emit(value):
     print(json.dumps(value, ensure_ascii=False, indent=2))
@@ -33,6 +29,7 @@ def publish(staged, out):
     staged.replace(out)
 
 def build_document(source, out, *, template=None, builtin=False, metadata=None, csl=None, root=None):
+    from . import bibliography, crossref_gate, released_math, style_extraction, templates, word_engine
     source = Path(source).expanduser().resolve()
     out = output_path(out)
     spec = read_json(source)
@@ -47,7 +44,7 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
         spec, bib_report = bibliography.prepare(spec, metadata, csl)
     name = None if builtin else (template or templates.default_name(root))
     learned = templates.get(name, root) if name else None
-    with tempfile.TemporaryDirectory(dir=out.parent) as td:
+    with runtime.staging(out.parent) as td:
         base = Path(td) / "base.docx"
         final = Path(td) / "final.docx"
         report = word_engine.build(spec, source.parent, base)
@@ -71,21 +68,23 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
     }
 
 def math_document(source, out):
+    from . import released_math
     out = output_path(out)
     cases = read_json(source)
     if not isinstance(cases, list) or not cases:
         raise ValueError("公式输入需要非空的 JSON 数组。")
     backend = released_math.require_backend()
-    with tempfile.TemporaryDirectory(dir=out.parent) as td:
+    with runtime.staging(out.parent) as td:
         donor = Path(td) / "donor.docx"
         staged = Path(td) / "equations.docx"
-        backend.build_docx(cases, donor)
+        render_report = runtime.math_collection(cases, donor)
         released_math.normalize_collection_preview(donor, staged, len(cases))
         publish(staged, out)
     return {"status": "PASS", "output": str(out), "equations": len(cases),
-            "backend": backend.__version__, "desktop_mathtype": "NOT_RUN"}
+            "backend": backend.__version__, "math_rendering": render_report, "desktop_mathtype": "NOT_RUN"}
 
 def audit_document(path):
+    from . import crossref_gate, style_extraction
     path = Path(path)
     pack = style_extraction.package(path)
     doc = style_extraction.xml(pack["word/document.xml"])
@@ -99,19 +98,12 @@ def audit_document(path):
         "template_conformance": "NOT_CHECKED", "desktop_word": "NOT_RUN",
     }
 
-def doctor():
-    try:
-        math_version = version("academic-mathtype-engine")
-    except PackageNotFoundError:
-        math_version = None
-    return {"status": "PASS", "paperfit": __version__, "python": sys.version.split()[0],
-            "home": str(templates.home()), "math_installed": math_version,
-            "math_version_matches": math_version == released_math.PIN,
-            "pandoc": shutil.which("pandoc"), "latex": shutil.which("latex"),
-            "dvipng": shutil.which("dvipng"), "note": "Environment inventory only; run self-test for execution."}
+def doctor(**kwargs):
+    return runtime.doctor(**kwargs)
 
 def self_test(with_math=False):
-    with tempfile.TemporaryDirectory() as td:
+    from . import templates
+    with runtime.staging() as td:
         p = Path(td)
         spec = {
             "profile":"CN_REPORT", "schema_version":"2.0", "title":"PaperFit 合成测试",
@@ -119,8 +111,12 @@ def self_test(with_math=False):
                       {"type":"paragraph","content":"本段仅用于测试排版引擎。这里使用足够长的合成文字检查正文字体、字号和段落格式，所有内容均为测试数据。"}],
         }
         if with_math:
-            spec["blocks"].extend([{"type":"equation","id":"q","latex":r"\frac{x^2+1}{2}"},
-                                   {"type":"paragraph","content":["由式（",{"ref":"q"},"）可知。"]}])
+            corpus = [*runtime.PROBES,
+                      {"id":"integral", "latex":r"\int_a^b f(x)\,\mathrm{d}x"},
+                      {"id":"sum", "latex":r"\sum_{i=1}^{n}{i^2}=\frac{n(n+1)(2n+1)}{6}"}]
+            for case in corpus:
+                spec["blocks"].append({"type":"equation","id":case["id"],"latex":case["latex"]})
+            spec["blocks"].append({"type":"paragraph","content":["由式（",{"ref":"fraction"},"）可知。"]})
         src = p / "spec.json"
         src.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
         base = build_document(src, p/"reference.docx", builtin=True)
@@ -129,12 +125,17 @@ def self_test(with_math=False):
         result = build_document(src, p/"final.docx", root=p/"local")
         return {"status":"PASS", "build":base["status"], "template":learned["status"],
                 "template_reuse":result["status"], "math_equations":result["word"]["equations"],
+                "math_rendering":result["word"]["math_rendering"],
                 "desktop_word":"NOT_RUN", "platform_skill_registration":"NOT_TESTED"}
 
 def parser():
     p=argparse.ArgumentParser(prog="paperfit", description="PaperFit 本地 Word 排版工具（开发版）")
     sub=p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("doctor")
+    d=sub.add_parser("doctor")
+    d.add_argument("--math",action="store_true")
+    d.add_argument("--workspace",type=Path)
+    d.add_argument("--output-dir",type=Path)
+    d.add_argument("--template-dir",type=Path)
     st=sub.add_parser("self-test")
     st.add_argument("--math", action="store_true")
     t=sub.add_parser("template").add_subparsers(dest="action", required=True)
@@ -181,10 +182,11 @@ def main(argv=None):
     a=parser().parse_args(argv)
     try:
         if a.cmd=="doctor":
-            result=doctor()
+            result=doctor(math=a.math,work_dir=a.workspace,output_dir=a.output_dir,template_dir=a.template_dir)
         elif a.cmd=="self-test":
             result=self_test(a.math)
         elif a.cmd=="template":
+            from . import templates, style_extraction
             if a.action=="learn":
                 result=templates.learn(a.reference,a.name,section_index=a.section)
             elif a.action=="inspect":
@@ -200,8 +202,10 @@ def main(argv=None):
         elif a.cmd=="math":
             result=math_document(a.source,a.out)
         elif a.cmd=="inspect":
+            from . import reformat
             result=reformat.inspect(a.source)
         elif a.cmd=="reformat":
+            from . import templates, reformat
             name=a.template or templates.default_name()
             if not name:
                 raise ValueError("请先学习或选择参考 Word 模板。")
@@ -213,7 +217,7 @@ def main(argv=None):
         emit(result)
         return 1 if result.get("status")=="BLOCKED" else 0
     except Exception as exc:
-        emit({"status":"BLOCKED","message":"操作未完成，原文件保持不变。请查看具体原因。","detail":str(exc)})
+        emit({**runtime.failure(exc),"message":"操作未完成，请查看具体原因；不要重复尝试或修改系统权限。"})
         return 1
 
 if __name__ == "__main__":

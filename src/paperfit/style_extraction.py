@@ -5,10 +5,11 @@ OLE payloads, macros, external links, headers/footers or arbitrary XML are impor
 Single-section, single-column reference/output supported in v0.3.
 """
 from __future__ import annotations
-import argparse, hashlib, json, re, tempfile
+import argparse, hashlib, json, re
 from collections import Counter, defaultdict
 from copy import deepcopy
 from pathlib import Path
+from .runtime import staging
 from zipfile import ZipFile, ZIP_DEFLATED
 from lxml import etree as E
 
@@ -467,7 +468,7 @@ def apply(target,profile,output,page_mode='manuscript',chapter_breaks=False,grid
         'omml_count':len(doc.xpath('//*[local-name()="oMath" or local-name()="oMathPara"]'))}
     check(all(invariants[k] for k in ['ole_ids_equal','ole_relationships_equal','fields_equal','bookmarks_equal']) and invariants['omml_count']==0,'Structural invariant failed')
     output.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as td:
+    with staging(output.parent) as td:
         staged=Path(td)/'staged.docx'
         with ZipFile(staged,'w',ZIP_DEFLATED) as z:
             for n,b in pack.items():z.writestr(n,updated.get(n,b))

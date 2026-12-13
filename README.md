@@ -4,7 +4,20 @@
 
 PaperFit 将可编辑 Word 排版、参考 Word 的格式学习、原生 MathType 和引文处理封装为本地 Agent Skill。不需要自建网站、云端服务或模型 API。
 
-> 当前为私有开发版 0.1.0.dev2，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；完整毕业论文版式、GB/T 7714、自动安装及 DeepSeek Harness 实机验证仍待完成。
+> 当前为私有开发版 0.1.0.dev3，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；完整毕业论文版式、GB/T 7714、自动安装及 DeepSeek Harness 实机验证仍待完成。
+
+## 环境检查与受限工作区
+
+开发版新增实际工作区、输出目录、依赖版本和安装器检查，以及分式/矩阵独立渲染探测。由 Agent 在用户已经授权的私有工作区内执行：
+
+```sh
+paperfit doctor
+paperfit doctor --math --workspace /authorized/work --output-dir /authorized/output
+```
+
+以上路径为示意，必须使用宿主实际授权的现有目录。可通过 `PAPERFIT_WORK_DIR` 设置实际运行暂存目录、`PAPERFIT_HOME` 设置本地模板库、`PAPERFIT_CACHE_DIR` 设置可选的数学字体缓存目录。Windows 使用正常继承的工作区权限；不修改 ACL 或绕过宿主权限。`--workspace` 等 doctor 参数只指定本次探测路径，不能代替实际运行配置。
+
+`doctor --math` 会使用正式发行包真正生成分式和矩阵，并核验原生载荷、预览可见墨迹与尺寸。若 TeX 已被发现但不可运行，或 MathText 不支持矩阵，明确报告 BLOCKED；不自动隐藏 TeX 或换用临时绘图。数学构建报告区分原生结构、预览生成与未执行的视觉/桌面验收。上游 1.1.0 的内部临时目录和后端选择机制仍未改变，受限 Windows Harness 兼容性及自动安装仍待实测。详见 [运行环境与诊断](docs/RUNTIME.md)。
 
 ## 开发者验证
 
@@ -25,6 +38,7 @@ paperfit audit report-styled.docx
 
 ```sh
 python -m pip install ".[math]"
+paperfit doctor --math
 paperfit self-test --math
 paperfit math examples/equations.json --out equations.docx
 ```

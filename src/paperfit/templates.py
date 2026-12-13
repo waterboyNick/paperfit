@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from .runtime import staging
 import re
-import tempfile
 import unicodedata
 
 from . import style_extraction
@@ -34,7 +34,7 @@ def atomic_json(path, value, *, replace=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not replace:
         raise ValueError("模板或设置已存在，请使用新名称。")
-    with tempfile.TemporaryDirectory(dir=path.parent) as td:
+    with staging(path.parent) as td:
         temp = Path(td) / "value.json"
         temp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if path.exists() and not replace:
