@@ -29,7 +29,7 @@ paperfit self-test --math
 paperfit math examples/equations.json --out equations.docx
 ```
 
-MathType 编辑需要用户电脑上的 Word 与相应 MathType 软件。支持的 LaTeX 语法以公开发行的 [Academic MathType Engine](https://github.com/waterboyNick/academic-mathtype-engine) 为准；复杂公式预览可能需要 TeX。任何公式错误都会阻止生成，不会用图片或 OMML 静默替代。
+MathType 编辑需要用户电脑上的 Word 与相应 MathType 软件。支持的 LaTeX 语法以公开发行的 [Academic MathType Engine](https://github.com/waterboyNick/academic-mathtype-engine) 为准；复杂公式预览可能需要可实际运行的 TeX。维护者的 Windows DeepSeek Harness 实测发现依赖/临时目录权限、TeX 运行失败及矩阵初始预览异常，原生矩阵编辑成功但不代表全部预览或平台兼容。当前公式功能仍处开发验收阶段，不能靠占位图、手工临时渲染或 OMML 降级完成交付。详见 [Harness 兼容性专项](docs/HARNESS_COMPATIBILITY.md)。
 
 数字编号引文可使用结构化元数据（CSL JSON 或 BibTeX）和受支持的本地 CSL 文件，需要安装 Pandoc：
 
