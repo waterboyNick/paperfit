@@ -4,7 +4,7 @@
 
 PaperFit 将可编辑 Word 排版、参考 Word 的格式学习、原生 MathType 和引文处理封装为本地 Agent Skill。不需要自建网站、云端服务或模型 API。
 
-> 当前为私有开发版 0.1.0.dev7，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；通用毕业论文组装、GB/T 7714 两版顺序编码制已通过本地合成文稿回归；经核对的三节参考模板（包括有限双列字段表与目录控件的样式学习）已进入本地专项验收；复杂学校版式、干净环境自动安装及 DeepSeek Harness 实机验证仍待完成。
+> 当前为私有开发版 0.1.0.dev8，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；通用毕业论文组装、GB/T 7714 两版顺序编码制已通过本地合成文稿回归；经核对的三节参考模板（包括有限双列字段表与目录控件的样式学习）已进入本地专项验收；复杂学校版式、干净环境自动安装及 DeepSeek Harness 实机验证仍待完成。
 
 ## 环境检查与受限工作区
 
@@ -96,6 +96,10 @@ paperfit reformat 已有论文.docx --template 毕业论文正文 --out 已排�
 
 本仓库在开源许可证和分发授权正式确认之前维持私有状态。
 
-## 三节毕业论文模板学习（dev7）
+## 模板兼容性诊断与手工样式学习（dev8）
+
+先对可信参考 Word 执行 `paperfit template diagnose REFERENCE.docx`。该命令只读，检查完整三节学习的建议映射及各节代表格式，报告具体阻塞原因和可选正文候选节。诊断成功不代表全部模板可用；不自动选择正文节、不批准映射、不写模板。遇到未使用 Word 标题样式的手工排版文件，可运行 `paperfit template body-inspect REFERENCE.docx --section N`，经核对选择实际正文/标题样本，使用 `paperfit template learn REFERENCE.docx --name NAME --review REVIEW.json` 保存。详见 [模板诊断与样本学习](docs/TEMPLATE_DIAGNOSIS.md)。
+
+## 三节毕业论文模板学习（dev8）
 
 提供可信的封面、前置页、正文三节参考 DOCX 后，Agent 调用 `paperfit template thesis-inspect`，核对本地角色映射，再用 `paperfit template thesis-learn` 保存模板。普通的 `--template NAME` 或默认模板即可生成采用该版式的新论文。已学习模板包含独立封面、双语摘要、目录文字、页面几何、简单页眉页脚样式和页码格式，不复制参考文稿内容。dev7 新增单个双列字段表的列宽、对齐、显式边框和两列文字格式学习，以及 Word TOC 内容控件中已观察的目录样式学习。字段表须核对用途和几何后明确批准；新稿用自身字段重建，不复制参考内容。复杂封面、校徽、合并单元格、任意多节结构仍不支持；限制和使用命令见 [THESIS.md](docs/THESIS.md)。

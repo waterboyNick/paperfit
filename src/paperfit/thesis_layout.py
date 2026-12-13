@@ -173,13 +173,13 @@ def sample_style(ref, p, body_fonts):
     return {'p':pp,'r':rr}
 
 
-def learn(reference, name, review, root=None):
+def _prepare(reference, review, *, preview=False):
     reference = Path(reference)
+    sha = sx.digest(reference.read_bytes())
     ref = sx.Reference(reference)
     items = sections(ref)
     rows = role_rows(ref)
-    sha = sx.digest(reference.read_bytes())
-    check(review.get('schema')==REVIEW and review.get('source_sha256')==sha and review.get('review_status')=='APPROVED', '请先核对与当前参考 Word 绑定的角色映射。')
+    check(review.get('schema')==REVIEW and review.get('source_sha256')==sha and (preview or review.get('review_status')=='APPROVED'), '请先核对与当前参考 Word 绑定的角色映射。')
     mapping = review.get('role_samples')
     check(isinstance(mapping,dict) and set(mapping) <= COVER|FRONT and 'cover_title' in mapping and any(k.endswith('_heading') for k in mapping), '角色映射缺少封面题目或前置页标题。')
     body = sx.extract(reference, 3)
@@ -205,7 +205,7 @@ def learn(reference, name, review, root=None):
     table_layout = None
     if table is not None:
         approval = review.get('cover_table_review')
-        check(isinstance(approval,dict) and approval.get('approved') is True and approval.get('geometry')==table[0], '请先确认封面双列字段表的用途及几何。')
+        check(isinstance(approval,dict) and (preview or approval.get('approved') is True) and approval.get('geometry')==table[0], '请先确认封面双列字段表的用途及几何。')
         check('cover_field' not in mapping, '暂不支持同时含普通字段段落及字段表的封面。')
         column_styles=[]
         for column in range(2):
@@ -248,6 +248,11 @@ def learn(reference, name, review, root=None):
         warnings.append('目录控件仅提供文字样式样本；新稿生成独立原生 TOC 域，不复制原控件和目录缓存。')
     validate_layout(layout)
     check(sx.digest(reference.read_bytes())==sha,'参考文档在学习期间发生变化。')
+    return body,layout
+
+
+def learn(reference, name, review, root=None):
+    body,layout=_prepare(reference,review)
     item={'schema':templates.SCHEMA,'name':templates.name_key(name),'profile':body,'thesis_layout':layout,
           'reference_scope':'reviewed three-section thesis formatting; no source text or assets',
           'status':'EXTRACTED_REVIEW_REQUIRED','review_notes':['学校专属封面结构、页眉内容及目录选项未学习。']}

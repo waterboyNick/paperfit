@@ -169,6 +169,12 @@ def parser():
     learn.add_argument("reference",type=Path)
     learn.add_argument("--name",required=True)
     learn.add_argument("--section",type=int)
+    learn.add_argument("--review",type=Path)
+    diagnose=t.add_parser("diagnose")
+    diagnose.add_argument("reference",type=Path)
+    bi=t.add_parser("body-inspect")
+    bi.add_argument("reference",type=Path)
+    bi.add_argument("--section",type=int,required=True)
     sections=t.add_parser("inspect")
     sections.add_argument("reference",type=Path)
     ti=t.add_parser("thesis-inspect")
@@ -222,7 +228,20 @@ def main(argv=None):
         elif a.cmd=="template":
             from . import templates, style_extraction
             if a.action=="learn":
-                result=templates.learn(a.reference,a.name,section_index=a.section)
+                if a.review:
+                    from . import template_diagnosis
+                    review=read_json(a.review)
+                    if a.section is not None and a.section!=review.get("section"):
+                        raise ValueError("分节参数与审阅映射不一致。")
+                    result=template_diagnosis.reviewed_body(a.reference,a.name,review)
+                else:
+                    result=templates.learn(a.reference,a.name,section_index=a.section)
+            elif a.action=="diagnose":
+                from . import template_diagnosis
+                result=template_diagnosis.diagnose(a.reference)
+            elif a.action=="body-inspect":
+                from . import template_diagnosis
+                result=template_diagnosis.body_inspect(a.reference,a.section)
             elif a.action=="inspect":
                 result=style_extraction.inspect_sections(a.reference)
             elif a.action=="thesis-inspect":

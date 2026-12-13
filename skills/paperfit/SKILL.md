@@ -27,6 +27,7 @@ description: 在具备本地终端和文件访问能力的 Agent 中生成可编
 
 ## 用户任务
 
+- 收到参考 Word 时，优先运行 `paperfit template diagnose "参考.docx"`。读取 full_thesis、sections、body_candidates 与 recommended_next_step；PASS 仅指诊断执行完毕。完整建议映射通过时进入原有三节审阅；其他结构根据真实内容与用户意图选择代表节，必要时用 `paperfit template body-inspect "参考.docx" --section N` 检查普通段落，核对 role_samples 与原件哈希，确认后设置 APPROVED，再用 `paperfit template learn "参考.docx" --name NAME --review REVIEW.json`。手工角色映射只批准确实核对的样本，不能伪造用户确认；若仅能学习正文，必须说明封面与页码未迁移。诊断不保存模板；review 中的文字预览仅留本地。详见 docs/TEMPLATE_DIAGNOSIS.md。
 - 学习模板：`paperfit template learn "参考.docx" --name "毕业论文"`；向用户展示观察到的角色和未确认规则。用户要求长期使用时，执行 `paperfit template default "毕业论文"`。
 - 多节参考 Word：先运行 `paperfit template inspect "参考.docx"`，依据实际分节及用户意图选择单栏代表节，再 `paperfit template learn "参考.docx" --section 2 --name "毕业论文正文"`。序号为示例；不要盲选第二节或声称整本毕业论文版式已学习。
 - 模板查询：`paperfit template list`；选择已存在的模板，必要时用 show 检查。
