@@ -115,6 +115,64 @@ class Core(unittest.TestCase):
         with self.assertRaises(ValueError):
             templates.learn(a,"../private",self.home)
 
+    def test_reference_cell_format_and_printed_heading_preserved(self):
+        source=json_file(self.p/"source.json",manuscript())
+        base=self.p/"base.docx"
+        cli.build_document(source,base,builtin=True)
+        d=Document(base)
+        cell_style=d.styles["AW Cell"]
+        cell_style.font.size=Pt(13)
+        cell_style.paragraph_format.line_spacing=1.5
+        set_report_style(cell_style,{"latin":"Arial","cjk":"楷体","heading":"黑体"})
+        ref=self.p/"reference.docx"
+        d.save(ref)
+        learned=templates.learn(ref,"cell-template",self.home)
+        cell=learned["profile"]["roles"]["cell"]
+        self.assertEqual(cell["origin"],"observed")
+        self.assertEqual(cell["samples"],2)
+        self.assertEqual(cell["r"]["sz"]["val"],"26")
+        self.assertEqual(learned["profile"]["numbering"],[])
+        out=self.p/"styled.docx"
+        result=cli.build_document(source,out,template="cell-template",root=self.home)
+        s=style(out,"AWLearnedCell")
+        self.assertEqual(s.find(W+"rPr/"+W+"sz").get(W+"val"),"26")
+        self.assertEqual(s.find(W+"rPr/"+W+"rFonts").get(W+"eastAsia"),"楷体")
+        self.assertEqual(s.find(W+"pPr/"+W+"spacing").get(W+"line"),"360")
+        self.assertEqual(result["layout"]["native_numbered_headings"],[])
+        p=next(p for p in Document(out).paragraphs if p.text.startswith("1 "))
+        self.assertEqual(p.text,"1 研究概述")
+        self.assertIsNone(p._p.find(W+"pPr/"+W+"numPr"))
+        self.assertTrue(Document(out).tables[0].cell(0,0).paragraphs[0].runs[0].bold)
+
+    def test_observed_native_heading_list_is_recreated(self):
+        from paperfit import style_extraction
+        source=json_file(self.p/"source.json",manuscript())
+        base=self.p/"base.docx"
+        cli.build_document(source,base,builtin=True)
+        ref=self.p/"native.docx"
+        style_extraction.apply(base,style_extraction.extract(base),ref,page_mode="manuscript")
+        learned=templates.learn(ref,"native-template",self.home)
+        self.assertTrue(any(x["level"]==0 for x in learned["profile"]["numbering"]))
+        out=self.p/"styled.docx"
+        r=cli.build_document(source,out,template="native-template",root=self.home)
+        self.assertEqual(r["layout"]["native_numbered_headings"],["1"])
+        p=next(p for p in Document(out).paragraphs if p.text=="研究概述")
+        self.assertIsNotNone(p._p.find(W+"pPr/"+W+"numPr"))
+        original=digest(out)
+        with self.assertRaises(ValueError):
+            style_extraction.apply(base,learned["profile"],out,page_mode="reference")
+        self.assertEqual(digest(out),original)
+
+    @unittest.skipIf(importlib.util.find_spec("academic_mathtype"), "Requires missing optional math backend")
+    def test_missing_math_backend_fails_without_output(self):
+        spec=manuscript()
+        spec["blocks"].append({"type":"equation","id":"q","latex":"x+1"})
+        src=json_file(self.p/"source.json",spec)
+        out=self.p/"missing.docx"
+        with self.assertRaisesRegex(RuntimeError,"MathType dependency unavailable"):
+            cli.build_document(src,out,builtin=True)
+        self.assertFalse(out.exists())
+
     def test_multisection_reference_rejected(self):
         p=self.p/"multi.docx"
         d=Document()

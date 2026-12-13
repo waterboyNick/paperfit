@@ -171,12 +171,16 @@ class Reference:
             if self.name(s).lower() in ('title','aw title') and t:groups['title'].append(p);continue
             if re.match(r'^\[\d+\]',t) and nid is None:groups['reference'].append(p);continue
             if len(t)>=35 and not nid:groups['body'].append(p)
+        # Learn the common data-cell paragraph format from top-level tables.
+        # Header emphasis is retained separately by the generator. Complex table
+        # styles, conditional formatting and mixed cell roles remain unlearned.
+        groups['cell']=[p for p in self.doc.xpath('/w:document/w:body/w:tbl/w:tr[not(w:trPr/w:tblHeader)]/w:tc/w:p',namespaces=NS) if txt(p).strip()]
         roles={}
         def choose(key,ps,notes=None):
             if not ps:return
             s=mode([self.sid(x) for x in ps]);pp=[x for x in ps if self.sid(x)==s]
             roles[key]=self.role(s,pp,'observed',notes)
-        for key in ['body','title','abstract','keywords','caption','figure','equation','reference']:choose(key,groups[key])
+        for key in ['body','title','abstract','keywords','caption','figure','equation','reference','cell']:choose(key,groups[key])
         for level,ps in heading_groups.items():
             numbered=[p for p in ps if self.num_info(p)[0]]
             choose(f'heading{level}',numbered or ps,['numbering level takes priority over paragraph style name'])
@@ -230,7 +234,7 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
     for key in ['body','title','abstract','keywords','heading1','heading2','heading3','equation','caption','figure','cell','reference','note']:
         if key.startswith('heading') and key not in source:
             parent='heading1' if 'heading1' in source else 'body';p,r=base(key,parent)
-        elif key=='cell':p,r=deepcopy(bp),deepcopy(br);notes.append('cell: derived from body (no table-style transfer)')
+        elif key=='cell' and key not in source:p,r=deepcopy(bp),deepcopy(br);notes.append('cell: no data-cell sample; derived from body (no table-style transfer)')
         elif key=='note':p,r=deepcopy(bp),deepcopy(br);notes.append('note: derived from body')
         else:p,r=base(key)
         # Explicit complete font attributes avoid theme substitution or style leakage.
@@ -269,8 +273,8 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
         elif key=='note':r['sz']={'val':'21'};r['szCs']={'val':'21'}
         # In reference mode, recover observed typography and paragraph layout instead
         # of applying manuscript-oriented normalizations to observed prose roles.
-        # Math/object geometry, cells and notes retain safe engine-specific rules.
-        if page_mode=='reference' and key in source and source[key]['origin']=='observed' and key not in ('equation','figure','cell','note'):
+        # Math/object geometry and notes retain safe engine-specific rules.
+        if page_mode=='reference' and key in source and source[key]['origin']=='observed' and key not in ('equation','figure','note'):
             p=merge(p,source[key]['p'])
             observed_r=deepcopy(source[key]['r'])
             if 'rFonts' in observed_r:
@@ -289,7 +293,11 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
     if not grid:notes.append('Document grid alignment disabled for predictable cross-platform line spacing.')
     if not chapter_breaks:notes.append('Forced chapter starts disabled; headings remain attached to next paragraph.')
     notes.append('Formula numbers use upright body font and regenerated center/right tabs. Embedded data and previews are unchanged.')
-    notes.append('Heading numbering uses a fresh native Word list; actual paragraph numbering level takes priority over source style ID.')
+    if page_mode=='reference' and not profile.get('numbering'):
+        notes.append('No supported native heading list observed; printed heading prefixes are preserved.')
+    else:
+        notes.append('Supported heading numbering uses a fresh native Word list; actual paragraph numbering level takes priority over source style ID.')
+    notes.append('Cell formatting reflects the dominant observed data-cell paragraph; table borders and conditional/header table styles are not learned.')
     return out,geo,notes
 
 TARGET_ROLES={'AWTitle':'title','AWAbstract':'abstract','AWKeywords':'keywords','Heading1':'heading1','Heading2':'heading2','Heading3':'heading3','AWEquation':'equation','AWCaption':'caption','AWFigure':'figure','AWCell':'cell','AWReference':'reference','AWNote':'note','Normal':'body','AWBody':'body'}
@@ -319,7 +327,7 @@ def set_ordered(pp,e):
     pp.append(e)
 
 def apply(target,profile,output,page_mode='manuscript',chapter_breaks=False,grid=False):
-    target=Path(target);output=Path(output);check(target.resolve()!=output.resolve(),'Use a new output path');check(output.suffix.lower()=='.docx','Output must be .docx')
+    target=Path(target);output=Path(output);check(target.resolve()!=output.resolve(),'Use a new output path');check(output.suffix.lower()=='.docx','Output must be .docx');check(not output.exists(),'Output already exists; use a new path')
     pack=package(target);doc=xml(pack['word/document.xml']);styles=xml(pack['word/styles.xml']);num=xml(pack['word/numbering.xml'])
     sections=doc.xpath('//w:sectPr',namespaces=NS);check(len(sections)==1,'Only single-section target supported')
     se=sections[0];cols=child(se,'cols');check(cols is None or cols.get(q('num'),'1')=='1','Only single-column target supported')
@@ -344,12 +352,14 @@ def apply(target,profile,output,page_mode='manuscript',chapter_breaks=False,grid
     # Unnumbered headings have a separate style (no list linkage).
     for i in range(1,4):
         p,r=effective[f'heading{i}'];new_style(styles,f'AWLearnedUnnumberedHeading{i}',f'AW Learned unnumbered heading {i}',p,r,i-1)
-    nid=add_numbering(num,profile); counters=[0,0,0];heads=[];roles=Counter();resized=0
+    native_levels={x['level'] for x in profile.get('numbering',[])} if page_mode=='reference' else {0,1,2}
+    nid=add_numbering(num,profile) if native_levels else None
+    counters=[0,0,0];heads=[];roles=Counter();resized=0
     for st in styles.findall(q('style')):
         sid=st.get(q('styleId'),'')
         if sid.startswith('AWLearned') and sid!='AWLearnedBody':
             name=child(st,'name');st.insert(st.index(name)+1,elt('next',{'val':'AWLearnedBody'}))
-        if re.fullmatch(r'AWLearnedHeading[1-3]',sid):
+        if re.fullmatch(r'AWLearnedHeading[1-3]',sid) and int(sid[-1])-1 in native_levels:
             level=int(sid[-1])-1;np=elt('numPr');np.extend([elt('ilvl',{'val':level}),elt('numId',{'val':nid})]);set_ordered(child(st,'pPr'),np)
     for p in doc.xpath('//w:body//w:p',namespaces=NS):
         pp=child(p,'pPr');sid=val(pp,'pStyle','Normal');in_table=bool(p.xpath('ancestor::w:tc',namespaces=NS));role='cell' if in_table else TARGET_ROLES.get(sid)
@@ -362,7 +372,7 @@ def apply(target,profile,output,page_mode='manuscript',chapter_breaks=False,grid
         dest=style_id(role);roles[role]+=1
         if role.startswith('heading'):
             lev=int(role[-1])-1;t=txt(p);m=re.match(r'^([0-9]+(?:\.[0-9]+){0,2})\s+',t)
-            if m and len(m.group(1).split('.'))==lev+1:
+            if lev in native_levels and m and len(m.group(1).split('.'))==lev+1:
                 candidate=counters[:];candidate[lev]+=1;candidate[lev+1:]=[0]*(2-lev)
                 expected='.'.join(str(x) for x in candidate[:lev+1]);check(m.group(1)==expected,'Heading prefix does not match sequential hierarchy: '+m.group(1))
                 # AW headings have a plain leading text run; remove prefix without modifying any other text.
