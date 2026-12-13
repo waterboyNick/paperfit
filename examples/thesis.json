@@ -1,0 +1,137 @@
+{
+  "schema_version": "2.0",
+  "profile": "CN_REPORT",
+  "title": "大学生阅读习惯调查报告（排版示例）",
+  "thesis": {
+    "cover": {
+      "institution": "示例大学",
+      "label": "本科毕业论文",
+      "fields": [
+        {
+          "label": "学院",
+          "value": "人文学院"
+        },
+        {
+          "label": "专业",
+          "value": "汉语言文学"
+        },
+        {
+          "label": "作者",
+          "value": "示例学生"
+        },
+        {
+          "label": "指导教师",
+          "value": "示例教师"
+        },
+        {
+          "label": "日期",
+          "value": "2026 年 12 月"
+        }
+      ]
+    },
+    "abstract": {
+      "paragraphs": [
+        "本文为 PaperFit 排版测试所使用的合成文稿，旨在验证论文封面、摘要、目录、章节结构、三线表与参考文献等版式元素的组合效果。文中不包含真实调查数据，也不主张任何研究结论。"
+      ],
+      "keywords": [
+        "阅读习惯",
+        "文档排版",
+        "合成样例"
+      ]
+    },
+    "abstract_en": {
+      "paragraphs": [
+        "This synthetic manuscript is intended for a document-formatting regression test. It contains no real survey results. The document exercises front matter, headings, tables, citations and section-specific page numbering."
+      ],
+      "keywords": [
+        "reading habits",
+        "document formatting",
+        "synthetic example"
+      ]
+    },
+    "body_header": "本科毕业论文 · 排版示例",
+    "acknowledgements": [
+      "本页用于验证致谢章节的自动排版和目录纳入机制。"
+    ]
+  },
+  "blocks": [
+    {
+      "type": "heading",
+      "level": 1,
+      "text": "1 绪论"
+    },
+    {
+      "type": "paragraph",
+      "content": "本节仅用于演示标准正文排版。所有内容均为合成示例。标题、段落、缩进与行距由排版配置确定，作者可继续在 Word 中编辑正文。"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "1.1 研究背景"
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        "此处验证连续文献组",
+        {
+          "cite": [
+            "book",
+            "journal",
+            "eng"
+          ]
+        },
+        "，另有学位论文示例",
+        {
+          "cite": "thesis"
+        },
+        "。"
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 1,
+      "text": "2 数据展示"
+    },
+    {
+      "type": "table",
+      "id": "t_demo",
+      "caption": "合成数据示例",
+      "rows": [
+        [
+          "类别",
+          "示例数量"
+        ],
+        [
+          "A",
+          "10"
+        ],
+        [
+          "B",
+          "20"
+        ]
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        "如表",
+        {
+          "ref": "t_demo"
+        },
+        "所示，数据均为虚构，仅供格式测试。"
+      ]
+    },
+    {
+      "type": "pagebreak"
+    },
+    {
+      "type": "heading",
+      "level": 1,
+      "text": "3 结论"
+    },
+    {
+      "type": "paragraph",
+      "content": "本示例用于确认不同页面上的页码及页眉设置。"
+    }
+  ]
+}

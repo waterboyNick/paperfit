@@ -130,7 +130,7 @@ description: 使用本地 PaperFit 生成可编辑 Word、学习学校参考模�
 
 - `doctor`：环境检查；需要公式时 `doctor --math`。先查实际能力，不能只看 PATH。
 - `template inspect REF.docx`：检查分节；`template learn REF.docx --name NAME [--section N]`：提取代表节；`template default NAME`：设置默认模板；`template list`：查看模板。
-- `build SOURCE.json --out NEW.docx [--template NAME]`：按 docs/INPUT.md 构造中间文稿，不改用户原文、不编造引文。
+- `build SOURCE.json --out NEW.docx [--template NAME]`：按 docs/INPUT.md 构造中间文稿，不改用户原文、不编造引文；毕业论文的封面、摘要、目录及分节见 docs/THESIS.md。需要国标时提供真实文献元数据并选择 `--citation-style gbt7714-2015` 或 `gbt7714-2025`，按学校要求确认版本。目录 `UPDATE_REQUIRED` 必须告知用户。
 - `inspect OLD.docx` / `reformat OLD.docx --template NAME --out NEW.docx`：按 docs/REFORMAT.md 保守重排、必要时确认角色与目标节。
 - `math CASES.json --out NEW.docx`：只在官方 MathType 后端实际可用时调用。不得替换为 OMML、纯图或临时手绘。`build` 同样支持公式。
 - `audit NEW.docx`：结构检查，仍须检查视觉与桌面编辑边界。
@@ -146,7 +146,7 @@ def verify_receipt(dest, workspace, expected, math):
         cfg = json.loads((dest/'install.json').read_text(encoding='utf-8'))
         if cfg.get('schema') != SCHEMA or cfg.get('workspace') != str(workspace) or cfg.get('version') != expected or cfg.get('math') != math:
             raise ValueError('mismatch')
-        expected_files = {'SKILL.md','launch.py','docs/INPUT.md','docs/REFORMAT.md'}
+        expected_files = {'SKILL.md','launch.py','docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md'}
         if set(cfg['files']) != expected_files or any((dest/p).is_symlink() or sha(dest/p)!=h for p,h in cfg['files'].items()):
             raise ValueError('file mismatch')
         # Validate the managed directories rather than accepting arbitrary paths from receipt.
@@ -208,8 +208,8 @@ def setup(args):
         (stage/'docs').mkdir()
         (stage/'SKILL.md').write_text(installed_skill(py,dest/'launch.py'),encoding='utf-8',newline='\n')
         (stage/'launch.py').write_text(LAUNCHER,encoding='utf-8',newline='\n')
-        for rel in ('docs/INPUT.md','docs/REFORMAT.md'):shutil.copyfile(SOURCE/rel,stage/rel)
-        paths=('SKILL.md','launch.py','docs/INPUT.md','docs/REFORMAT.md')
+        for rel in ('docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md'):shutil.copyfile(SOURCE/rel,stage/rel)
+        paths=('SKILL.md','launch.py','docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md')
         receipt=dict(schema=SCHEMA,version=expected,workspace=str(workspace),python=str(py),math=args.math,mode='adopted' if args.adopt_python else 'created',
                      **{k:str(v) for k,v in dirs.items()},files={rel:sha(stage/rel) for rel in paths})
         (stage/'install.json').write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding='utf-8')

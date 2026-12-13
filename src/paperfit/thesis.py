@@ -1,0 +1,239 @@
+"""Assemble front matter around a freshly built PaperFit manuscript.
+
+Only the generated one-section manuscript is accepted. No source document
+merging, guessed pagination, or copying private reference content.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+from lxml import etree
+from docx import Document
+from docx.enum.section import WD_SECTION
+from docx.enum.style import WD_STYLE_TYPE
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Pt, RGBColor
+
+from . import crossref_gate, released_math, style_extraction as sx, word_engine
+from .report_layout import set_report_style
+from .runtime import staging
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def text(value, label, limit=5000):
+    check(isinstance(value, str) and value.strip() and len(value) <= limit
+          and not any(c in value for c in '\r\n\t'), 'Invalid thesis text: ' + label)
+    word_engine.text_ok(value, label)
+    return value
+
+
+def strings(values, label, *, maximum=20):
+    check(isinstance(values, list) and 1 <= len(values) <= maximum, 'Invalid thesis list: ' + label)
+    return [text(x, label) for x in values]
+
+
+def validate(config, spec):
+    check(isinstance(config, dict) and set(config) <= {'cover','abstract','abstract_en','toc','body_header','acknowledgements'},
+          'Invalid thesis configuration')
+    cover = config.get('cover')
+    check(isinstance(cover, dict) and set(cover) <= {'institution','label','fields'}, 'Invalid thesis cover')
+    text(spec.get('title'), 'title', 240)
+    for key in ('institution', 'label'):
+        if key in cover:
+            text(cover[key], key, 120)
+    fields = cover.get('fields', [])
+    check(isinstance(fields,list) and len(fields)<=10, 'Invalid cover fields')
+    for row in fields:
+        check(isinstance(row,dict) and set(row)=={'label','value'}, 'Invalid cover field')
+        text(row['label'], 'cover label', 40)
+        text(row['value'], 'cover value', 160)
+    for key in ('abstract','abstract_en'):
+        if key not in config:
+            continue
+        a=config[key]
+        check(isinstance(a,dict) and set(a)<= {'paragraphs','keywords'}, 'Invalid '+key)
+        strings(a.get('paragraphs'),key,maximum=12)
+        if 'keywords' in a:
+            strings(a['keywords'],key+' keywords',maximum=12)
+    check(type(config.get('toc',True)) is bool, 'toc must be boolean')
+    if 'body_header' in config:
+        text(config['body_header'],'body header',120)
+    if 'acknowledgements' in config:
+        strings(config['acknowledgements'],'acknowledgements')
+    check(config.get('abstract') or config.get('abstract_en') or config.get('toc',True),
+          'Thesis requires at least one front-matter item')
+    check(any(b.get('type')=='heading' for b in spec.get('blocks',[])), 'Thesis body requires native headings')
+    check(not any(b.get('type')=='paragraph' and b.get('style') in ('abstract','keywords') for b in spec['blocks']),
+          'Put thesis abstracts and keywords in thesis configuration, not body blocks')
+
+
+def make_styles(doc):
+    """Generic front matter; do not claim learned school-specific formatting."""
+    settings={'latin':'Times New Roman','cjk':'宋体','heading':'黑体'}
+    A=WD_ALIGN_PARAGRAPH
+    def add(name,size,alignment,bold=False,before=0,after=0,indent=0,heading=False):
+        check(name not in doc.styles, 'Thesis style collision: '+name)
+        s=doc.styles.add_style(name,WD_STYLE_TYPE.PARAGRAPH)
+        s.font.name=settings['latin'];s.font.size=Pt(size);s.font.bold=bold
+        s.font.color.rgb=RGBColor(0,0,0);set_report_style(s,settings,heading=heading)
+        f=s.paragraph_format;f.alignment=alignment;f.first_line_indent=Pt(indent)
+        f.space_before=Pt(before);f.space_after=Pt(after);f.line_spacing=1.5
+        f.keep_with_next=heading;f.widow_control=True
+    add('PF Cover Institution',24,A.CENTER,True,20,20,heading=True)
+    add('PF Cover Label',26,A.CENTER,True,16,40,heading=True)
+    add('PF Cover Title',22,A.CENTER,True,12,40,heading=True)
+    add('PF Cover Field',14,A.CENTER,False,4,4)
+    add('PF Front Heading',18,A.CENTER,True,0,18,heading=True)
+    add('PF Front Body',12,A.JUSTIFY,False,0,6,24)
+    add('PF Front Keywords',12,A.LEFT,False,12,0)
+    add('PF Header Footer',10.5,A.CENTER)
+    # A native Word TOC refresh uses TOC 1/2/3. Explicitly style them.
+    section=doc.sections[0]
+    width=section.page_width-section.left_margin-section.right_margin-section.gutter
+    for level in range(1,4):
+        name=f'TOC {level}'
+        if name in doc.styles:
+            s=doc.styles[name]
+        else:
+            s=doc.styles.add_style(name,WD_STYLE_TYPE.PARAGRAPH)
+        s.font.name=settings['latin'];s.font.size=Pt(12);s.font.bold=False
+        set_report_style(s,settings)
+        f=s.paragraph_format;f.left_indent=Pt(14*(level-1));f.first_line_indent=Pt(0)
+        f.space_before=Pt(0);f.space_after=Pt(5);f.line_spacing=1.3
+        f.keep_with_next=False;f.page_break_before=False
+        f.alignment=A.LEFT
+        f.tab_stops.clear_all();f.tab_stops.add_tab_stop(width,WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
+
+
+def add_toc(doc, headings):
+    """Write a native TOC field plus real heading-text cache, no invented pages."""
+    first=last=None
+    for level, heading in headings:
+        p=doc.add_paragraph(style=f'TOC {level}')
+        if first is None:
+            first=p
+            begin=OxmlElement('w:fldChar');begin.set(qn('w:fldCharType'),'begin');begin.set(qn('w:dirty'),'true')
+            p.add_run()._r.append(begin)
+            code=OxmlElement('w:instrText');code.set(qn('xml:space'),'preserve');code.text=' TOC \\o "1-3" \\h \\z \\u '
+            p.add_run()._r.append(code)
+            sep=OxmlElement('w:fldChar');sep.set(qn('w:fldCharType'),'separate');p.add_run()._r.append(sep)
+        p.add_run(heading);last=p
+    check(last is not None,'Empty TOC')
+    end=OxmlElement('w:fldChar');end.set(qn('w:fldCharType'),'end');last.add_run()._r.append(end)
+
+
+def section_format(section, index, body_header):
+    section.start_type=WD_SECTION.NEW_PAGE
+    section.different_first_page_header_footer=False
+    for story in (section.header,section.footer):
+        story.is_linked_to_previous=False
+        for node in list(story._element):
+            story._element.remove(node)
+        story.add_paragraph(style='PF Header Footer')
+    if index==2 and body_header:
+        section.header.paragraphs[0].add_run(body_header)
+    se=section._sectPr
+    for item in se.findall(qn('w:pgNumType')):
+        se.remove(item)
+    if index:
+        fmt='upperRoman' if index==1 else 'decimal'
+        pn=OxmlElement('w:pgNumType');pn.set(qn('w:fmt'),fmt);pn.set(qn('w:start'),'1')
+        se.insert_element_before(pn,'w:cols','w:formProt','w:vAlign','w:noEndnote','w:titlePg','w:textDirection','w:bidi','w:rtlGutter','w:docGrid','w:sectPrChange')
+        word_engine.field(section.footer.paragraphs[0],'PAGE','I' if index==1 else '1')
+
+
+def package(path):
+    with ZipFile(path) as z:
+        check(z.testzip() is None,'Invalid DOCX ZIP')
+        return {n:z.read(n) for n in z.namelist()}
+
+
+def assemble(source, output, spec, equations):
+    """Add cover/front matter to generated body and verify original package parts."""
+    source,output=Path(source),Path(output)
+    check(source.resolve()!=output.resolve() and not output.exists(),'Use a new thesis output path')
+    config=spec['thesis'];validate(config,spec)
+    before=package(source);doc=Document(source)
+    check(len(doc.sections)==1,'Thesis requires a generated single-section body')
+    body=doc.element.body;original=list(body)[:-1]
+    check(original and original[0].tag==qn('w:p') and ''.join(n.text or '' for n in original[0].iter(qn('w:t')))==spec['title'], 'Generated body title mismatch')
+    original=original[1:]
+    canonical=[etree.tostring(n,method='c14n') for n in original]
+    for node in list(body)[:-1]:
+        body.remove(node)
+    make_styles(doc);cover=config['cover']
+    if cover.get('institution'):
+        doc.add_paragraph(cover['institution'],style='PF Cover Institution')
+    doc.add_paragraph(cover.get('label','毕业论文'),style='PF Cover Label')
+    doc.add_paragraph(spec['title'],style='PF Cover Title')
+    for row in cover.get('fields',[]):
+        doc.add_paragraph(row['label']+'：'+row['value'],style='PF Cover Field')
+    doc.add_section(WD_SECTION.NEW_PAGE)
+    first=True
+    for key,title,separator,prefix in [('abstract','摘 要','；','关键词：'),('abstract_en','ABSTRACT','; ','Keywords: ')]:
+        if key not in config:
+            continue
+        p=doc.add_paragraph(title,style='PF Front Heading')
+        p.paragraph_format.page_break_before=not first;first=False
+        for paragraph in config[key]['paragraphs']:
+            doc.add_paragraph(paragraph,style='PF Front Body')
+        if config[key].get('keywords'):
+            doc.add_paragraph(prefix+separator.join(config[key]['keywords']),style='PF Front Keywords')
+    headings=[(b.get('level',1),b['text']) for b in spec['blocks'] if b['type']=='heading']
+    if spec.get('references'):
+        headings.append((1,word_engine.PROFILES[spec['profile']]['references']))
+    if config.get('acknowledgements'):
+        headings.append((1,'致谢'))
+    if config.get('toc',True):
+        p=doc.add_paragraph('目 录',style='PF Front Heading');p.paragraph_format.page_break_before=not first
+        add_toc(doc,headings)
+    doc.add_section(WD_SECTION.NEW_PAGE)
+    start=len(body)-1
+    for node in original:
+        body.insert(len(body)-1,node)
+    if config.get('acknowledgements'):
+        learned='AWLearnedUnnumberedHeading1' in doc.styles
+        p=doc.add_paragraph('致谢',style='AWLearnedUnnumberedHeading1' if learned else 'Heading 1')
+        p.paragraph_format.page_break_before=True
+        for paragraph in config['acknowledgements']:
+            doc.add_paragraph(paragraph,style='AWLearnedBody' if learned else 'Normal')
+    doc.settings.odd_and_even_pages_header_footer=False
+    for i,sec in enumerate(doc.sections):
+        section_format(sec,i,config.get('body_header'))
+    with staging(output.parent) as td:
+        raw=td/'raw.docx';doc.save(raw);after=package(raw)
+        # Keep source metadata exactly; python-docx reserializes core properties.
+        after['docProps/core.xml']=before['docProps/core.xml']
+        staged=td/'thesis.docx'
+        with ZipFile(staged,'w',ZIP_DEFLATED) as z:
+            for name,data in after.items():z.writestr(name,data)
+        after=package(staged)
+        # Original generated body XML (including math, fields, drawings and tables)
+        # must be exactly preserved, apart from the deliberately relocated title.
+        root=sx.xml(after['word/document.xml']);newbody=root.find(qn('w:body'))
+        check([etree.tostring(n,method='c14n') for n in list(newbody)[start:start+len(original)]]==canonical,'Thesis assembly changed body XML')
+        allowed={'word/document.xml','word/styles.xml','word/settings.xml','word/_rels/document.xml.rels','[Content_Types].xml'}
+        preserved=[n for n in before if n not in allowed and not n.startswith(('word/header','word/footer'))]
+        check(all(n in after and before[n]==after[n] for n in preserved),'Thesis assembly changed unrelated package parts: '+str([n for n in preserved if n not in after or before[n]!=after[n]]))
+        # The same rIds referenced by unchanged body XML must retain their targets.
+        def rels(pack):
+            return {n.get('Id'):(n.get('Type'),n.get('Target'),n.get('TargetMode'))
+                    for n in sx.xml(pack['word/_rels/document.xml.rels'])
+                    if not n.get('Type','').endswith(('/header','/footer'))}
+        check(rels(before)==rels(after),'Thesis assembly changed original non-story relationships')
+        check(len(Document(staged).sections)==3,'Invalid thesis sections')
+        gate=crossref_gate.require_complete(staged)
+        if equations:
+            released_math.validate_docx(staged,equations)
+        staged.replace(output)
+    return {'status':'PASS','scope':'generic thesis front matter around preserved generated body',
+            'sections':['cover','front_roman','body_decimal'], 'body_xml_preserved':True,
+            'unchanged_package_parts':len(preserved),'toc_entries':len(headings) if config.get('toc',True) else 0,
+            'toc_state':'UPDATE_REQUIRED' if config.get('toc',True) else 'NOT_REQUESTED',
+            'institution_conformance':'NOT_VERIFIED','desktop_word':'NOT_RUN','cross_reference_audit':gate}

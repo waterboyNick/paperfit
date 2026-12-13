@@ -28,7 +28,7 @@ def publish(staged, out):
         raise ValueError("输出文件已存在，请使用新文件名。")
     staged.replace(out)
 
-def build_document(source, out, *, template=None, builtin=False, metadata=None, csl=None, root=None):
+def build_document(source, out, *, template=None, builtin=False, metadata=None, csl=None, citation_style=None, root=None):
     from . import bibliography, crossref_gate, released_math, style_extraction, templates, word_engine
     source = Path(source).expanduser().resolve()
     out = output_path(out)
@@ -37,11 +37,19 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
         raise ValueError("文稿输入必须是结构化 JSON 对象。")
     spec.setdefault("schema_version", "2.0")
     spec.setdefault("profile", "CN_REPORT")
+    if citation_style is not None:
+        if csl is not None:
+            raise ValueError("请选择内置引文样式或自定义 CSL，不能同时使用。")
+        csl = bibliography.registered_style(citation_style)
     if (metadata is None) != (csl is None):
         raise ValueError("使用 CSL 排版时请同时提供文献元数据和 CSL 样式。")
+    if "thesis" in spec:
+        from . import thesis
+        thesis.validate(spec["thesis"], spec)
     bib_report = None
     if metadata is not None:
         spec, bib_report = bibliography.prepare(spec, metadata, csl)
+        bib_report["registered_style"] = citation_style
     name = None if builtin else (template or templates.default_name(root))
     learned = templates.get(name, root) if name else None
     with runtime.staging(out.parent) as td:
@@ -58,13 +66,19 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
             layout = None
             gate = report["cross_reference_audit"]
             staged = base
+        thesis_report = None
+        if "thesis" in spec:
+            assembled = Path(td) / "thesis.docx"
+            thesis_report = thesis.assemble(staged, assembled, spec, report["equations"])
+            gate = thesis_report["cross_reference_audit"]
+            staged = assembled
         publish(staged, out)
     return {
         "status": "PASS", "output": str(out), "template": name,
         "scope": "structured generation; learned template requires visual review",
         "word": {k:v for k,v in report.items() if k != "formula_manifest"},
         "layout": layout, "cross_reference_audit": gate,
-        "bibliography_formatting": bib_report, "desktop_word": "NOT_RUN",
+        "bibliography_formatting": bib_report, "thesis": thesis_report, "desktop_word": "NOT_RUN",
     }
 
 def math_document(source, out):
@@ -157,7 +171,9 @@ def parser():
     group.add_argument("--template")
     group.add_argument("--builtin",action="store_true")
     b.add_argument("--metadata",type=Path)
-    b.add_argument("--csl",type=Path)
+    styles=b.add_mutually_exclusive_group()
+    styles.add_argument("--csl",type=Path)
+    styles.add_argument("--citation-style",choices=("gbt7714-2015","gbt7714-2025"))
     m=sub.add_parser("math")
     m.add_argument("source",type=Path)
     m.add_argument("--out",required=True,type=Path)
@@ -198,7 +214,7 @@ def main(argv=None):
             else:
                 result={"status":"PASS","default":templates.set_default(a.name)}
         elif a.cmd=="build":
-            result=build_document(a.source,a.out,template=a.template,builtin=a.builtin,metadata=a.metadata,csl=a.csl)
+            result=build_document(a.source,a.out,template=a.template,builtin=a.builtin,metadata=a.metadata,csl=a.csl,citation_style=a.citation_style)
         elif a.cmd=="math":
             result=math_document(a.source,a.out)
         elif a.cmd=="inspect":

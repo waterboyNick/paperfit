@@ -10,6 +10,18 @@ from .citation_keys import citation_keys, cluster_key, validate_rendered_cluster
 
 HERE=Path(__file__).resolve().parent
 CSL_NS='{http://purl.org/net/xbiblio/csl}'
+REGISTERED_STYLES={
+    'gbt7714-2015': 'd9cd04f94bc21a99dc320d0a2230d5a1fb47e3634c17c5820cf975c40db3c0c7',
+    'gbt7714-2025': '3b5ab6249ce23b57954c9a4a67e0df422d8759b0573cae7e7de2f2ef94895faf',
+}
+
+def registered_style(name):
+    ensure(name in REGISTERED_STYLES,'Unsupported named citation style')
+    year=name.rsplit('-',1)[1]
+    p=HERE/'styles'/f'china-national-standard-gb-t-7714-{year}-numeric.csl'
+    ensure(p.is_file() and digest(p)==REGISTERED_STYLES[name], 'Registered CSL asset missing or changed: '+name)
+    return p
+
 ID=re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,36}$')
 DOI=re.compile(r'^10\.\d{4,9}/\S+$',re.I)
 
@@ -117,12 +129,18 @@ def prepare(spec,metadata,style):
         probes=[(k,) for k in order]+groups
         md='\n\n'.join('['+'; '.join('@'+k for k in g)+']' for g in probes)+'\n'
         ast=json.loads(pandoc(['-f','markdown','-t','json','--citeproc','--bibliography',str(bp),'--csl',str(style)],md))
-    bib=None;citations=[]
+    bib=None;citations=[];citation_positions=[]
     for b in ast['blocks']:
         if b['t']=='Div' and b['c'][0][0]=='refs':bib=b['c'][1]
         elif b['t']=='Para':
-            n=b['c'];ensure(len(n)==1 and n[0]['t']=='Cite','Unexpected CSL citation structure');citations.append(''.join(r['text'] for r in inline_runs(n[0]['c'][1])))
+            n=b['c'];ensure(len(n)==1 and n[0]['t']=='Cite','Unexpected CSL citation structure')
+            runs=inline_runs(n[0]['c'][1]);ensure(runs,'Empty citation')
+            ensure(all(set(r)<= {'text','superscript'} for r in runs),'Unsupported numeric citation typography')
+            positions={r.get('superscript',False) for r in runs}
+            ensure(len(positions)==1,'Mixed superscript/baseline citation is unsupported')
+            citation_positions.append(positions.pop());citations.append(''.join(r['text'] for r in runs))
     ensure(len(citations)==len(probes) and citations[:len(order)]==[f'[{i}]' for i in range(1,len(order)+1)],'Only first-appearance [n] CSL styles are currently supported')
+    ensure(len(set(citation_positions))==1,'Inconsistent citation typography')
     numbers={k:i for i,k in enumerate(order,1)}
     rendered={}
     for group,value in zip(groups,citations[len(order):],strict=True):
@@ -134,6 +152,6 @@ def prepare(spec,metadata,style):
     for num,(key,b) in enumerate(zip(order,bib),1):
         ensure(b['t']=='Div' and b['c'][0][0]=='ref-'+key,'Bibliography order mismatch: '+key)
         runs=strip_prefix(flatten_blocks(b['c'][1]),num);refs.append({'id':key,'text':''.join(x['text'] for x in runs),'runs':runs})
-    result=copy.deepcopy(spec);result['references']=refs;result['citation_renderings']=rendered
-    return result,{'status':'PASS','entries':len(refs),'first_appearance':order,'citation_groups':len(groups),'rendered_groups':rendered,'metadata_sha256':digest(metadata),'style_sha256':digest(style),'style_id':root.findtext('{http://purl.org/net/biblio/csl}info/{http://purl.org/net/biblio/csl}id') or root.findtext('{http://purl.org/net/xbiblio/csl}info/{http://purl.org/net/xbiblio/csl}id'),'metadata_verification':'USER_SUPPLIED; formatting only; no authenticity or claim verification','pandoc':pandoc(['--version']).splitlines()[0]}
+    result=copy.deepcopy(spec);result['references']=refs;result['citation_renderings']=rendered;result['citation_superscript']=citation_positions[0]
+    return result,{'status':'PASS','entries':len(refs),'first_appearance':order,'citation_groups':len(groups),'rendered_groups':rendered,'citation_superscript':citation_positions[0],'metadata_sha256':digest(metadata),'style_sha256':digest(style),'style_id':root.findtext('{http://purl.org/net/biblio/csl}info/{http://purl.org/net/biblio/csl}id') or root.findtext('{http://purl.org/net/xbiblio/csl}info/{http://purl.org/net/xbiblio/csl}id'),'metadata_verification':'USER_SUPPLIED; formatting only; no authenticity or claim verification','pandoc':pandoc(['--version']).splitlines()[0]}
 

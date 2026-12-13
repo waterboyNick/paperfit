@@ -62,6 +62,7 @@ class Manuscript:
     def __init__(self,spec,base,engine):
         self.spec=spec;self.base=Path(base).resolve();self.en=engine;self.targets={};self.counts=Counter();self.math=[];self.ids=set();self.references={};self.reference_runs={};self.cites={};self.ref_count=0;self.figure_paths={}
         require(isinstance(spec,dict) and spec.get('schema_version')=='2.0','schema_version must be 2.0');require(spec.get('profile') in PROFILES,'Unknown profile');text_ok(spec.get('title'),'title');require(isinstance(spec.get('blocks'),list) and bool(spec['blocks']),'blocks must be nonempty')
+        require(type(spec.get('citation_superscript',False)) is bool,'citation_superscript must be boolean')
         for ref in spec.get('references',[]):
             key=ref.get('id');self.claim_id(key);text_ok(ref.get('text'),'reference text');self.references[key]=ref['text']
             if 'runs' in ref:
@@ -181,7 +182,9 @@ class Builder:
             if isinstance(s,str):p.add_run(s)
             elif 'math' in s:self.add_math(p,s['math'],True,width)
             elif 'ref' in s:field(p,'REF aw_'+s['ref']+' \\h',self.m.targets[s['ref']][1])
-            elif 'cite' in s:p.add_run(self.m.citation_text(s['cite']))
+            elif 'cite' in s:
+                run=p.add_run(self.m.citation_text(s['cite']))
+                if self.m.spec.get('citation_superscript',False):run.font.superscript=True
             elif 'bold' in s:p.add_run(s['bold']).bold=True
             elif 'italic' in s:p.add_run(s['italic']).italic=True
     def caption(self,b,before):

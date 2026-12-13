@@ -4,7 +4,7 @@
 
 PaperFit 将可编辑 Word 排版、参考 Word 的格式学习、原生 MathType 和引文处理封装为本地 Agent Skill。不需要自建网站、云端服务或模型 API。
 
-> 当前为私有开发版 0.1.0.dev4，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；完整毕业论文版式、GB/T 7714、自动安装及 DeepSeek Harness 实机验证仍待完成。
+> 当前为私有开发版 0.1.0.dev5，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；通用毕业论文组装、GB/T 7714 两版顺序编码制已通过本地合成文稿回归；学校专属前置页、完整多节模板学习、自动安装及 DeepSeek Harness 实机验证仍待完成。
 
 ## 环境检查与受限工作区
 
@@ -62,6 +62,16 @@ paperfit build manuscript.json --metadata references.json --csl numeric.csl --ou
 ```
 
 当前支持首次出现顺序的单括号数字制；并非任意 CSL 兼容。不会查证文献真实性或编造元数据。已学习模板保存在本地 `~/.paperfit/templates`，可以通过 `PAPERFIT_HOME` 选择其他本地目录。默认模板跨进程复用。
+
+## 通用毕业论文与国标参考文献
+
+新增封面、中英文摘要、原生 TOC、独立分节页眉页脚、罗马数字及正文页码。可使用已学习的正文模板；学校专属前置页尚未学习。GB/T 7714-2015 和 2025 顺序编码制由固定上游 CSL 实现，2025 已于 2026-07-01 实施，按实际校规选择版本。
+
+```sh
+paperfit build examples/thesis.json --builtin --metadata examples/thesis_references.json --citation-style gbt7714-2025 --out thesis.docx
+```
+
+目录生成后须在 Word 中更新整个目录；未刷新时不虚构页码。参见 [毕业论文与国标引文](docs/THESIS.md) 及 [dev5 本地验收](docs/LOCAL_VALIDATION_PHASE5.md)。
 
 ## 学习多节模板与重排已有 Word
 
