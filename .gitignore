@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+output/
+.paperfit/
+*.docx
+*.docm
+*.dotm
+*.dotx
+*.pdf
+*.log
+.env
+.env.*
