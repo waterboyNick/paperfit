@@ -14,3 +14,6 @@ output/
 *.log
 .env
 .env.*
+
+.dsh/skills/paperfit/
+.agents/skills/paperfit/

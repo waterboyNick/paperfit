@@ -38,3 +38,7 @@ description: 在具备本地终端和文件访问能力的 Agent 中生成可编
 - 检查：`paperfit audit "稿件.docx"` 只覆盖当前声明的交叉引用和对象清单。对重排结果说明保留的段落与原因；不声称完整学校格式一致。公式/图像段、目录、列表、未观察角色、复杂字符样式及页眉页脚等保留原有结构；不能自行写危险替代脚本。
 
 每次读取命令实际退出码及 JSON，检查目标文件存在，提供新文件的实际路径或附件，保留原件。对排版未知项、字体缺失、数学语法错误和桌面验收缺口用自然中文解释。对用户不展示中间 JSON 或终端命令，除非其主动请求。模板和文稿留在用户选择的本地环境。
+
+## dev4 bootstrap
+
+See docs/INSTALL.md. For an approved local checkout and authorized existing workspace/skill discovery directories, prefer the tested scripts/install.py bootstrap rather than assembling an environment or launcher from scratch. Read the returned JSON. REGISTERED means files written after actual runtime validation; it does not prove that this Harness discovered the skill or that another conversation can invoke it. Reopen a real session and verify discovery separately. Do not repeat installation on routine tasks; use the generated fixed launcher. Explicit math installation is optional and requires real doctor/self-test. Research renderer scripts are not approved for user document production.
