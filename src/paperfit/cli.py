@@ -52,6 +52,9 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
         bib_report["registered_style"] = citation_style
     name = None if builtin else (template or templates.default_name(root))
     learned = templates.get(name, root) if name else None
+    if learned and "thesis_layout" in learned:
+        from . import thesis_layout
+        thesis_layout.validate_layout(learned["thesis_layout"])
     with runtime.staging(out.parent) as td:
         base = Path(td) / "base.docx"
         final = Path(td) / "final.docx"
@@ -72,6 +75,15 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
             thesis_report = thesis.assemble(staged, assembled, spec, report["equations"])
             gate = thesis_report["cross_reference_audit"]
             staged = assembled
+            if learned and "thesis_layout" in learned:
+                styled_thesis = Path(td) / "styled-thesis.docx"
+                thesis_report["learned_layout"] = thesis_layout.apply(assembled, styled_thesis, learned["thesis_layout"])
+                thesis_report["sections"] = ["cover", "front_" + learned["thesis_layout"]["page_formats"][1], "body_decimal"]
+                gate = crossref_gate.require_complete(styled_thesis)
+                thesis_report["cross_reference_audit"] = gate
+                if report["equations"]:
+                    released_math.validate_docx(styled_thesis, report["equations"])
+                staged = styled_thesis
         publish(staged, out)
     return {
         "status": "PASS", "output": str(out), "template": name,
@@ -159,6 +171,12 @@ def parser():
     learn.add_argument("--section",type=int)
     sections=t.add_parser("inspect")
     sections.add_argument("reference",type=Path)
+    ti=t.add_parser("thesis-inspect")
+    ti.add_argument("reference",type=Path)
+    tl=t.add_parser("thesis-learn")
+    tl.add_argument("reference",type=Path)
+    tl.add_argument("--name",required=True)
+    tl.add_argument("--review",required=True,type=Path)
     t.add_parser("list")
     show=t.add_parser("show")
     show.add_argument("name")
@@ -207,6 +225,12 @@ def main(argv=None):
                 result=templates.learn(a.reference,a.name,section_index=a.section)
             elif a.action=="inspect":
                 result=style_extraction.inspect_sections(a.reference)
+            elif a.action=="thesis-inspect":
+                from . import thesis_layout
+                result=thesis_layout.inspect(a.reference)
+            elif a.action=="thesis-learn":
+                from . import thesis_layout
+                result=thesis_layout.learn(a.reference,a.name,read_json(a.review))
             elif a.action=="list":
                 result={"status":"PASS","templates":templates.list_templates(),"default":templates.default_name()}
             elif a.action=="show":

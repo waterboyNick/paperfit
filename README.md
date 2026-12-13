@@ -4,7 +4,7 @@
 
 PaperFit 将可编辑 Word 排版、参考 Word 的格式学习、原生 MathType 和引文处理封装为本地 Agent Skill。不需要自建网站、云端服务或模型 API。
 
-> 当前为私有开发版 0.1.0.dev5，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；通用毕业论文组装、GB/T 7714 两版顺序编码制已通过本地合成文稿回归；学校专属前置页、完整多节模板学习、自动安装及 DeepSeek Harness 实机验证仍待完成。
+> 当前为私有开发版 0.1.0.dev6，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；通用毕业论文组装、GB/T 7714 两版顺序编码制已通过本地合成文稿回归；学校专属前置页、完整多节模板学习、自动安装及 DeepSeek Harness 实机验证仍待完成。
 
 ## 环境检查与受限工作区
 
@@ -95,3 +95,7 @@ paperfit reformat 已有论文.docx --template 毕业论文正文 --out 已排�
 [Skill](skills/paperfit/SKILL.md) · [路线图](docs/ROADMAP.md) · [迁移台账](docs/MIGRATION_LEDGER.md)
 
 本仓库在开源许可证和分发授权正式确认之前维持私有状态。
+
+## 三节毕业论文模板学习（dev6）
+
+提供可信的封面、前置页、正文三节参考 DOCX 后，Agent 调用 `paperfit template thesis-inspect`，核对本地角色映射，再用 `paperfit template thesis-learn` 保存模板。普通的 `--template NAME` 或默认模板即可生成采用该版式的新论文。已学习模板包含独立封面、双语摘要、目录文字、页面几何、简单页眉页脚样式和页码格式，不复制参考文稿内容。此阶段不支持任意学校复杂封面或多节结构；限制和使用命令见 [THESIS.md](docs/THESIS.md)。

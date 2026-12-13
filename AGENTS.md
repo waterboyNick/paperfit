@@ -22,3 +22,7 @@ The active diagnostic/worker layer is implemented in `src/paperfit/runtime.py` a
 
 ## dev4
 Read docs/INSTALL.md and docs/PREVIEW_RESEARCH.md. Research renderers must stay outside the production path until reviewed upstream API, semantic and visual equivalence, license, platform and installation gates pass. The experimental MathJax 3.2.1/Sharp combination is not a release dependency. The bootstrap may write only to explicitly authorized workspace and skill roots, no overwriting unrelated skills, global PATH or permissions, and no success claim without actual self-test. Skill registration files and user receipts never enter Git. Keep user templates separate from the runtime; explicit upgrades remain future work.
+
+## dev6 three-section learning
+
+Read docs/THESIS.md before modifying thesis_layout.py. Review mappings against the actual reference and bind the hash. Never copy original author/title/abstract/header text or private source style identifiers into a saved profile; report unlearned roles and unsupported structures. Apply only to freshly generated thesis front matter; validate original body XML and unchanged parts before atomic publication, then run final cross-reference and optional native math checks. Source previews are local only. The existing representative-section and conservative reformat routes retain their scope.
