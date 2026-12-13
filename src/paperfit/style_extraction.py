@@ -149,10 +149,12 @@ class Reference:
             # A paragraph containing a full display equation can have empty cached text.
             if obj and (self.name(s).lower()=='mtdisplayequation' or ('公式' in self.name(s) and len(t)<30)) and len(t)<30:groups['equation'].append(p);continue
             if draw and len(t)<10:groups['figure'].append(p);continue
+            if self.name(s).lower()=='aw abstract' and t:groups['abstract'].append(p);continue
+            if self.name(s).lower()=='aw keywords' and t:groups['keywords'].append(p);continue
             if re.match(r'^(?:摘要|abstract)\s*[:： ]',t,re.I):groups['abstract'].append(p);continue
             if re.match(r'^(?:关键词|keywords)\s*[:： ]',t,re.I):groups['keywords'].append(p);continue
             if re.match(r'^(?:图|表|figure|table)\s*\d+',t,re.I) and len(t)<120 and ('caption' in self.name(s).lower() or '题注' in self.name(s)):groups['caption'].append(p);continue
-            if self.name(s).lower()=='title' and t:groups['title'].append(p);continue
+            if self.name(s).lower() in ('title','aw title') and t:groups['title'].append(p);continue
             if re.match(r'^\[\d+\]',t) and nid is None:groups['reference'].append(p);continue
             if len(t)>=35 and not nid:groups['body'].append(p)
         roles={}
@@ -251,6 +253,20 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
             if key=='figure':p['keepNext']={'val':'1'};p['spacing']['before']='100';p['spacing']['after']='0'
         elif key=='reference':p['jc']={'val':'left'};p['ind']={'left':'425','hanging':'425','firstLineChars':'0'}
         elif key=='note':r['sz']={'val':'21'};r['szCs']={'val':'21'}
+        # In reference mode, recover observed typography and paragraph layout instead
+        # of applying manuscript-oriented normalizations to observed prose roles.
+        # Math/object geometry, cells and notes retain safe engine-specific rules.
+        if page_mode=='reference' and key in source and source[key]['origin']=='observed' and key not in ('equation','figure','cell','note'):
+            p=merge(p,source[key]['p'])
+            observed_r=deepcopy(source[key]['r'])
+            if 'rFonts' in observed_r:
+                observed_r['rFonts']={k:v for k,v in observed_r['rFonts'].items() if k in ('ascii','hAnsi','eastAsia','cs')}
+            r=merge(r,observed_r)
+            if 'sz' in r:r['szCs']=dict(r['sz'])
+            if key.startswith('heading'):
+                p['keepNext']={'val':'1'}
+                p['pageBreakBefore']={'val':'1' if chapter_breaks and key=='heading1' else '0'}
+            p['snapToGrid']={'val':'1' if grid else '0'}
         out[key]=(p,r)
     geo=deepcopy(profile['geometry']);m=geo['pgMar'];
     if page_mode=='manuscript' and int(m.get('top','0'))>int(m.get('left','0')):
