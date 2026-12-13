@@ -138,4 +138,46 @@ class ThesisLayout(unittest.TestCase):
         self.assertEqual(crossref_gate.audit(generic),crossref_gate.audit(learned))
 
 
+    def test_independent_reference_role_review_and_toc(self):
+        from docx.enum.style import WD_STYLE_TYPE
+        from docx.oxml import OxmlElement
+        from paperfit.report_layout import set_report_style
+        from paperfit.word_engine import field
+        d=Document()
+        for name,size in [('Normal',12),('Heading 1',16),('UniCover',21),('UniAbstract',15),('TOC 1',10)]:
+            st=d.styles[name] if name in d.styles else d.styles.add_style(name,WD_STYLE_TYPE.PARAGRAPH)
+            st.font.size=Pt(size)
+            set_report_style(st,{'latin':'Times New Roman','cjk':'宋体','heading':'黑体'})
+        d.add_paragraph('REFERENCE_PRIVATE_TITLE',style='UniCover')
+        d.add_section()
+        d.add_paragraph('摘要',style='UniAbstract')
+        d.add_paragraph('REFERENCE_PRIVATE_ABSTRACT')
+        d.add_paragraph('目录',style='UniAbstract')
+        d.add_paragraph('Old chapter text',style='TOC 1')
+        d.add_section()
+        d.add_heading('旧论文第一章',1)
+        d.add_paragraph('这是一个独立创建的参考文档正文段落，特意提供足够长的合成文字来学习段落排版属性，内容不应进入新稿。')
+        for i,sec in enumerate(d.sections):
+            for story in (sec.header,sec.footer):story.is_linked_to_previous=False
+            if i:
+                pn=OxmlElement('w:pgNumType');pn.set(qn('w:fmt'),'lowerRoman' if i==1 else 'decimal');pn.set(qn('w:start'),'1');sec._sectPr.insert_element_before(pn,'w:cols')
+                field(sec.footer.paragraphs[0],'PAGE','i' if i==1 else '1')
+        ref=self.p/'independent.docx';d.save(ref)
+        review=self.review(ref)
+        cover=next(row for row in review['paragraphs'] if row['preview']=='REFERENCE_PRIVATE_TITLE')
+        self.assertIsNone(cover['suggested_role'])
+        review['role_samples']['cover_title']=[cover['index']]
+        item=tl.learn(ref,'external',review,self.home)
+        self.assertEqual(item['thesis_layout']['formats']['toc1']['r']['sz']['val'],'20')
+        self.assertNotIn('REFERENCE_PRIVATE',json.dumps(item,ensure_ascii=False))
+        source=write_json(self.p/'new-independent.json',spec('NEW_CONTENT'))
+        out=self.p/'independent-new.docx'
+        r=cli.build_document(source,out,template='external',root=self.home)
+        doc=Document(out)
+        self.assertEqual(doc.styles['TOC 1'].font.size.pt,10)
+        self.assertEqual(next(p for p in doc.paragraphs if p.text=='NEW_CONTENT 论文题目').style.font.size.pt,21)
+        self.assertEqual(doc.sections[1].footer.paragraphs[0].text,'i')
+        self.assertTrue(r['thesis']['learned_layout']['body_xml_preserved'])
+        self.assertNotIn('REFERENCE_PRIVATE',sx.package(out)['word/document.xml'].decode())
+
 if __name__=='__main__':unittest.main()
