@@ -10,7 +10,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from zipfile import ZipFile
 
-from . import __version__, bibliography, crossref_gate, released_math, style_extraction, templates, word_engine
+from . import __version__, bibliography, crossref_gate, released_math, style_extraction, templates, word_engine, reformat
 
 def emit(value):
     print(json.dumps(value, ensure_ascii=False, indent=2))
@@ -141,6 +141,9 @@ def parser():
     learn=t.add_parser("learn")
     learn.add_argument("reference",type=Path)
     learn.add_argument("--name",required=True)
+    learn.add_argument("--section",type=int)
+    sections=t.add_parser("inspect")
+    sections.add_argument("reference",type=Path)
     t.add_parser("list")
     show=t.add_parser("show")
     show.add_argument("name")
@@ -157,6 +160,15 @@ def parser():
     m=sub.add_parser("math")
     m.add_argument("source",type=Path)
     m.add_argument("--out",required=True,type=Path)
+    i=sub.add_parser("inspect")
+    i.add_argument("source",type=Path)
+    r=sub.add_parser("reformat")
+    r.add_argument("source",type=Path)
+    r.add_argument("--out",required=True,type=Path)
+    r.add_argument("--template")
+    r.add_argument("--review",type=Path)
+    r.add_argument("--page-layout",action="store_true")
+    r.add_argument("--section",type=int)
     a=sub.add_parser("audit")
     a.add_argument("source",type=Path)
     return p
@@ -174,7 +186,9 @@ def main(argv=None):
             result=self_test(a.math)
         elif a.cmd=="template":
             if a.action=="learn":
-                result=templates.learn(a.reference,a.name)
+                result=templates.learn(a.reference,a.name,section_index=a.section)
+            elif a.action=="inspect":
+                result=style_extraction.inspect_sections(a.reference)
             elif a.action=="list":
                 result={"status":"PASS","templates":templates.list_templates(),"default":templates.default_name()}
             elif a.action=="show":
@@ -185,6 +199,15 @@ def main(argv=None):
             result=build_document(a.source,a.out,template=a.template,builtin=a.builtin,metadata=a.metadata,csl=a.csl)
         elif a.cmd=="math":
             result=math_document(a.source,a.out)
+        elif a.cmd=="inspect":
+            result=reformat.inspect(a.source)
+        elif a.cmd=="reformat":
+            name=a.template or templates.default_name()
+            if not name:
+                raise ValueError("请先学习或选择参考 Word 模板。")
+            item=templates.get(name)
+            result=reformat.apply(a.source,item["profile"],a.out,review=read_json(a.review) if a.review else None,page_layout=a.page_layout,section_index=a.section)
+            result["template"]=name
         else:
             result=audit_document(a.source)
         emit(result)

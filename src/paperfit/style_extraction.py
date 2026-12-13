@@ -155,9 +155,27 @@ class Reference:
             for (key,value),count in votes.items():
                 if total and count/total>=.8:r=merge(r,{key:json.loads(value)})
         return dict(origin=origin,source_style_id=s,source_style_name=self.name(s),samples=len(ps),p=p,r=self.resolve_fonts(r,notes),notes=notes)
-    def extract(self):
+    def section_blocks(self):
+        """Main-story section properties belong to the preceding block range."""
+        body=child(self.doc,'body');sections=[];blocks=[]
+        for block in body:
+            if block.tag==q('sectPr'):
+                sections.append((block,blocks));blocks=[];continue
+            blocks.append(block)
+            se=child(child(block,'pPr'),'sectPr') if block.tag==q('p') else None
+            if se is not None:
+                sections.append((se,blocks));blocks=[]
+        check(not blocks and len(sections)==len(self.doc.xpath('//w:sectPr',namespaces=NS)), 'Unsupported nested or missing section boundary')
+        return sections
+    def extract(self,section_index=None):
+        sections=self.section_blocks()
+        if section_index is None:
+            check(len(sections)==1,'Multiple reference sections; inspect and choose a representative section with --section')
+            section_index=1
+        check(type(section_index) is int and 1<=section_index<=len(sections),'Reference section index out of range')
+        se,blocks=sections[section_index-1]
         groups=defaultdict(list);heading_groups=defaultdict(list)
-        for p in self.ps:
+        for p in (x for x in blocks if x.tag==q('p')):
             s=self.sid(p);t=txt(p).strip();h=self.heading_level(p);nid,lev,_=self.num_info(p);obj=bool(p.xpath('.//o:OLEObject',namespaces=NS));draw=bool(p.xpath('.//w:drawing',namespaces=NS))
             if h and t:heading_groups[h].append(p);continue
             # A paragraph containing a full display equation can have empty cached text.
@@ -174,7 +192,7 @@ class Reference:
         # Learn the common data-cell paragraph format from top-level tables.
         # Header emphasis is retained separately by the generator. Complex table
         # styles, conditional formatting and mixed cell roles remain unlearned.
-        groups['cell']=[p for p in self.doc.xpath('/w:document/w:body/w:tbl/w:tr[not(w:trPr/w:tblHeader)]/w:tc/w:p',namespaces=NS) if txt(p).strip()]
+        groups['cell']=[p for block in blocks if block.tag==q('tbl') for p in block.xpath('./w:tr[not(w:trPr/w:tblHeader)]/w:tc/w:p',namespaces=NS) if txt(p).strip()]
         roles={}
         def choose(key,ps,notes=None):
             if not ps:return
@@ -200,14 +218,25 @@ class Reference:
                 fmt=val(lvl,'numFmt');pattern=val(lvl,'lvlText','').rstrip()
                 if fmt!='decimal' or not re.fullmatch(r'%[1-3](?:\.%[1-3])*',pattern):continue
                 numbering.append(dict(level=lev,format=fmt,pattern=pattern,indent=props(child(lvl,'pPr'),P_ATTR).get('ind',{}),suffix=val(lvl,'suff','tab')))
-        sections=self.doc.xpath('//w:sectPr',namespaces=NS);check(len(sections)==1,'v0.3 requires one reference section; supply a representative single-section extract')
-        se=sections[0];cols=child(se,'cols');check(cols is None or (cols.get(q('num'),'1')=='1' and not cols.findall(q('col'))),'v0.3 requires a single-column reference')
+        cols=child(se,'cols');check(cols is None or (cols.get(q('num'),'1')=='1' and not cols.findall(q('col'))),'Selected reference section must be single-column')
         geometry={tag:attr(child(se,tag),allowed) for tag,allowed in [('pgSz',{'w','h','orient'}),('pgMar',{'top','bottom','left','right','header','footer','gutter'}),('docGrid',{'type','linePitch','charSpace'})] if child(se,tag) is not None}
         check('pgSz' in geometry and 'pgMar' in geometry,'Reference page dimensions or margins unavailable')
-        return dict(schema='academic-word-style/0.3',source_sha256=None,source_default_style=self.name(self.default),geometry=geometry,roles=roles,numbering=numbering,limitations=['No source content or OLE imported.','Single-section single-column reference.','Style inference is heuristic; review observed/defined_unused/default_fallback roles.','Complex character-style effects, theme inheritance and table styles are not exhaustively reproduced.'])
+        return dict(schema='academic-word-style/0.3',source_sha256=None,source_default_style=self.name(self.default),source_section=section_index,source_section_count=len(sections),geometry=geometry,roles=roles,numbering=numbering,limitations=['No source content or OLE imported.','One selected single-column section; no other section layout or content imported.','Style inference is heuristic; review observed/defined_unused/default_fallback roles.','Complex character-style effects, theme inheritance and table styles are not exhaustively reproduced.'])
 
-def extract(path):
-    ref=Reference(path);p=ref.extract();p['source_sha256']=digest(Path(path).read_bytes());return p
+def extract(path,section_index=None):
+    ref=Reference(path);p=ref.extract(section_index);p['source_sha256']=digest(Path(path).read_bytes());return p
+
+def inspect_sections(path):
+    ref=Reference(path);rows=[]
+    for i,(se,blocks) in enumerate(ref.section_blocks(),1):
+        ps=[p for p in blocks if p.tag==q('p') and txt(p).strip()]
+        cols=child(se,'cols')
+        rows.append(dict(section=i,paragraphs=len(ps),tables=sum(x.tag==q('tbl') for x in blocks),
+                         columns=int(cols.get(q('num'),'1')) if cols is not None else 1,
+                         geometry={k:attr(child(se,k),allowed) for k,allowed in [('pgSz',{'w','h','orient'}),('pgMar',{'top','bottom','left','right','header','footer','gutter'})] if child(se,k) is not None},
+                         styles=dict(Counter(ref.name(ref.sid(p)) for p in ps)),
+                         preview=[txt(p)[:100] for p in ps[:3]]))
+    return {'source_sha256':digest(Path(path).read_bytes()),'sections':rows,'note':'Select a representative single-column section; previews are local and are not saved in a template.'}
 
 # Style application to the structured engine's own generated DOCX. Styles are isolated
 # from each other; no reference numbering IDs or style IDs are blindly copied.

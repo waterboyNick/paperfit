@@ -41,18 +41,18 @@ def atomic_json(path, value, *, replace=False):
             raise ValueError("模板已存在。")
         temp.replace(path)
 
-def learn(reference, name, root=None):
+def learn(reference, name, root=None, *, section_index=None):
     name = name_key(name)
     reference = Path(reference)
     if reference.suffix.lower() != ".docx":
         raise ValueError("请提供可信的 .docx 格式参考 Word。")
-    profile = style_extraction.extract(reference)
+    profile = style_extraction.extract(reference, section_index)
     # Validate the profile is usable by the current formatter before saving.
     _, _, notes = style_extraction.prepare(profile, page_mode="reference")
     item = {
         "schema": SCHEMA,
         "name": name,
-        "reference_scope": "single-section, single-column; typography and page geometry only",
+        "reference_scope": "one selected single-column section; typography and page geometry only",
         "profile": profile,
         "review_notes": notes,
         "status": "EXTRACTED_REVIEW_REQUIRED",

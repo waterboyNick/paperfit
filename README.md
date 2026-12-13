@@ -4,7 +4,7 @@
 
 PaperFit 将可编辑 Word 排版、参考 Word 的格式学习、原生 MathType 和引文处理封装为本地 Agent Skill。不需要自建网站、云端服务或模型 API。
 
-> 当前为私有开发版 0.1.0.dev1，未正式发布。通用排版基线已迁入；任意 Word 重排、完整毕业论文多节模板、GB/T 7714、自动安装及 DeepSeek Harness 实机验证仍在研发范围内。开发分支中的功能以实际运行测试为准。
+> 当前为私有开发版 0.1.0.dev2，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；完整毕业论文版式、GB/T 7714、自动安装及 DeepSeek Harness 实机验证仍待完成。
 
 ## 开发者验证
 
@@ -39,11 +39,22 @@ paperfit build manuscript.json --metadata references.json --csl numeric.csl --ou
 
 当前支持首次出现顺序的单括号数字制；并非任意 CSL 兼容。不会查证文献真实性或编造元数据。已学习模板保存在本地 `~/.paperfit/templates`，可以通过 `PAPERFIT_HOME` 选择其他本地目录。默认模板跨进程复用。
 
+## 学习多节模板与重排已有 Word
+
+```sh
+paperfit template inspect 学校模板.docx
+paperfit template learn 学校模板.docx --section 2 --name 毕业论文正文
+paperfit inspect 已有论文.docx
+paperfit reformat 已有论文.docx --template 毕业论文正文 --out 已排版.docx
+```
+
+以上分节序号仅为示例，由 Agent 根据实际模板选择。`reformat` 直接调整已识别段落和普通文字的字体、字号、行距、缩进、对齐方式；原始文件保持不变。多节目标可用 `--section` 仅调整所选节，避免误改封面。默认保留页面布局；单节单栏且风险可控时可显式 `--page-layout`。对未识别角色可使用源文件哈希绑定的 `--review` 映射。详细规则见 [保守重排](docs/REFORMAT.md)。
+
 ## 使用边界
 
 - 当前输入为结构化文稿 JSON；Agent 根据文章原文生成该中间文件。见 [输入契约](docs/INPUT.md)。
-- 参考 Word 必须是可信单节、单栏 DOCX。提取部分排版属性和样式角色，不复制参考正文、嵌入对象、页眉页脚或宏。未观察到的角色及规范化会在审计中标出；仍需目视确认。
-- `build` 生成新文档。此版本尚无任意现有 Word 的重排命令；不会假装已经保留其所有复杂内容。
+- 参考 Word 必须是可信 DOCX；支持单栏代表节，多节参考需要选择节。提取部分排版属性和样式角色，不复制参考正文、嵌入对象、页眉页脚或宏。未观察到的角色及规范化会在审计中标出；仍需目视确认。
+- `build` 生成新文档；`reformat` 保守调整已有文档的文字格式，保留所有非正文部件与非排版 XML。公式段、图片段、目录、复杂结构和未确认段落保留原样；不承诺任意文档的完整模板一致性。
 - `audit` 只做所声明的结构和交叉引用检查，不证明学校格式认证或桌面编辑验收。
 - 普通 DeepSeek 网页版在维护者本次测试中缺少执行能力；Harness 和其他 Agent 需要实际安装、注册、自测、跨对话使用测试后才列为支持平台。
 
