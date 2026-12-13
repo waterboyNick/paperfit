@@ -248,6 +248,39 @@ class NativeMath(unittest.TestCase):
             self.assertEqual(len(root.findall(".//"+O+"OLEObject")),2)
             self.assertTrue(all(o.get("ProgID")=="Equation.DSMT4" for o in root.findall(".//"+O+"OLEObject")))
 
+    def test_standalone_math_collection_preview_and_native_payloads(self):
+        from paperfit import released_math
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)
+            cases=[{"id":"q","label":"Quadratic","latex":r"x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}"},
+                   {"id":"int","label":"Integral","latex":r"\int_{a}^{b}{f(x)\,dx}=F(b)-F(a)"},
+                   {"id":"mat","label":"Matrix","latex":r"\begin{pmatrix}a&b\\c&d\end{pmatrix}"},
+                   {"id":"sum","label":"Sum","latex":r"\sum_{i=1}^{n}{a_i}"}]
+            source=json_file(p/"cases.json",cases)
+            donor=p/"donor.docx"
+            released_math.build_docx(cases,donor)
+            direct=p/"direct.docx"
+            released_math.normalize_collection_preview(donor,direct,4)
+            out=p/"math.docx"
+            report=cli.math_document(source,out)
+            self.assertEqual(report["equations"],4)
+            original,changed=package(donor),package(direct)
+            self.assertEqual(set(original),set(changed))
+            self.assertTrue(all(original[n]==changed[n] for n in original if n!="word/document.xml"))
+            result=package(out)
+            ole=[n for n in original if n.startswith("word/embeddings/")]
+            self.assertEqual(len(ole),4)
+            self.assertTrue(all(original[n]==result[n] for n in ole))
+            root=etree.fromstring(result["word/document.xml"])
+            objects=root.findall(".//"+W+"object")
+            self.assertEqual(len(objects),4)
+            for obj in objects:
+                self.assertEqual(obj.find(O+"OLEObject").get("ProgID"),"Equation.DSMT4")
+                shape=obj.find("{urn:schemas-microsoft-com:vml}shape")
+                self.assertTrue(all(attr not in shape.attrib for attr in ("path","coordsize","filled","stroked")))
+                self.assertIsNotNone(shape.find("{urn:schemas-microsoft-com:vml}imagedata"))
+            released_math.validate_docx(out,4)
+
     def test_invalid_formula_does_not_publish(self):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)

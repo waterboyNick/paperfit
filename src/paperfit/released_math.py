@@ -6,9 +6,10 @@ the preview and VML object. All relationship IDs are rebound in the destination.
 
 from importlib.metadata import PackageNotFoundError, version
 from io import BytesIO
+from copy import copy
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import ZipFile, ZIP_DEFLATED
 import posixpath
 
 from lxml import etree
@@ -97,6 +98,52 @@ def preflight(equations):
     return bodies
 
 
+def normalize_preview_shape(obj):
+    """Keep the native OLE and image binding; use a VML picture frame.
+
+    LibreOffice renders the published backend's unfilled custom path as blank.
+    Restrict this adapter to an actual MathType embedded object with a preview.
+    """
+    ole = obj.find(q(O, "OLEObject"))
+    shape = obj.find(q(V, "shape"))
+    if (ole is None or ole.get("ProgID") != "Equation.DSMT4" or
+            shape is None or shape.find(q(V, "imagedata")) is None):
+        raise ValueError("Unexpected native MathType preview structure")
+    for attribute in ("path", "coordsize", "filled", "stroked"):
+        shape.attrib.pop(attribute, None)
+
+
+def normalize_collection_preview(source, output, expected):
+    """Adapt the official collection writer without changing its native data.
+
+    Only the VML shape attributes in document.xml may change. This function
+    accepts a freshly generated, validated donor; the caller stages both files.
+    """
+    source, output = Path(source), Path(output)
+    if source.resolve() == output.resolve() or output.exists():
+        raise ValueError("Use a new output path")
+    validate_docx(source, expected)
+    part = "word/document.xml"
+    with ZipFile(source) as original:
+        root = etree.fromstring(original.read(part), parser=etree.XMLParser(
+            resolve_entities=False, no_network=True, load_dtd=False))
+        objects = list(root.iter(q(W, "object")))
+        if len(objects) != expected:
+            raise ValueError("Unexpected MathType object count")
+        for obj in objects:
+            normalize_preview_shape(obj)
+        updated = etree.tostring(root, encoding="UTF-8", xml_declaration=True, standalone=True)
+        with ZipFile(output, "w", ZIP_DEFLATED) as target:
+            for item in original.infolist():
+                target.writestr(copy(item), updated if item.filename == part else original.read(item))
+        with ZipFile(output) as target:
+            if original.namelist() != target.namelist() or any(
+                original.read(n) != target.read(n) for n in original.namelist() if n != part
+            ):
+                raise ValueError("Collection package parts changed unexpectedly")
+    validate_docx(output, expected)
+
+
 def prepare(equations):
     if not equations:
         return
@@ -130,11 +177,7 @@ def prepare(equations):
 
             prepared = {}
             for key, obj in zip(cases, document.iter(q(W, "object")), strict=True):
-                # Use a VML picture frame for the manuscript preview. LibreOffice
-                # renders the donor's unfilled custom path as a blank rectangle.
-                shape = obj.find(q(V, "shape"))
-                for attribute in ("path", "coordsize", "filled", "stroked"):
-                    shape.attrib.pop(attribute, None)
+                normalize_preview_shape(obj)
                 body = bodies[key[0]]
                 ole = data(obj.find(q(O, "OLEObject")))
                 if ole != pack_ole(body, inline=key[1]):

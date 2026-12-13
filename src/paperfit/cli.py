@@ -77,9 +77,10 @@ def math_document(source, out):
         raise ValueError("公式输入需要非空的 JSON 数组。")
     backend = released_math.require_backend()
     with tempfile.TemporaryDirectory(dir=out.parent) as td:
+        donor = Path(td) / "donor.docx"
         staged = Path(td) / "equations.docx"
-        backend.build_docx(cases, staged)
-        backend.validate_docx(staged, len(cases))
+        backend.build_docx(cases, donor)
+        released_math.normalize_collection_preview(donor, staged, len(cases))
         publish(staged, out)
     return {"status": "PASS", "output": str(out), "equations": len(cases),
             "backend": backend.__version__, "desktop_mathtype": "NOT_RUN"}
