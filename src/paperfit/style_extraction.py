@@ -43,7 +43,21 @@ def merge(*maps):
         for k,v in m.items():
             # Attribute-level inheritance for spacing/indent/fonts; a boolean element
             # without val explicitly enables the flag, replacing inherited false.
-            if k in {'rFonts','spacing','ind','lang'}:out[k]={**out.get(k,{}),**v}
+            if k=='rFonts':
+                # Literal font names at a more specific style/run override inherited
+                # theme selectors; a new theme selector supersedes inherited names.
+                fonts=dict(out.get(k,{}))
+                for literal,selectors in {
+                    'ascii':('asciiTheme',),'hAnsi':('hAnsiTheme',),
+                    'eastAsia':('eastAsiaTheme',),'cs':('cstheme','csTheme')
+                }.items():
+                    if literal in v:
+                        for selector in selectors:fonts.pop(selector,None)
+                    if any(selector in v for selector in selectors):
+                        fonts.pop(literal,None)
+                        for selector in selectors:fonts.pop(selector,None)
+                out[k]={**fonts,**v}
+            elif k in {'spacing','ind','lang'}:out[k]={**out.get(k,{}),**v}
             else:out[k]=dict(v)
     return out
 def serial(e):return E.tostring(e,encoding='UTF-8',xml_declaration=True,standalone=True)

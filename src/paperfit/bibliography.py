@@ -103,7 +103,10 @@ def prepare(spec,metadata,style):
     rows=[by[k] for k in order]
     style=Path(style).resolve();ensure(style.is_file() and style.stat().st_size<=1_000_000,'Trusted local CSL style required')
     root=etree.fromstring(style.read_bytes(),parser=etree.XMLParser(resolve_entities=False,no_network=True));ensure(root.tag=='{http://purl.org/net/xbiblio/csl}style','Not a CSL style')
-    style_id=root.findtext(CSL_NS+'info/'+CSL_NS+'id')
+    ensure(root.find(CSL_NS+'citation') is not None and root.find(CSL_NS+'bibliography') is not None,
+           'Use a self-contained independent CSL style with citation and bibliography rules')
+    ensure(not root.getroottree().docinfo.doctype and not any(x.get('rel')=='independent-parent' for x in root.findall(CSL_NS+'info/'+CSL_NS+'link')),
+           'Dependent CSL styles and document type declarations are not supported')
     render_rows=rows
     groups=citation_groups(spec)
     # Minimal synthetic document containing citation keys only. No manuscript text or formula conversion.
