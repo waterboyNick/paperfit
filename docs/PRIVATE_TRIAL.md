@@ -21,3 +21,7 @@ Only after the text-only workflow works, use a separate approved test workspace 
 ## Record the actual result
 
 Record host version, Windows/Python version, install mode, dependency failures, approval prompts, real skill discovery, new-chat default-template reuse, generated file and Word observations. Separate install/structural/visual/desktop results. Do not send raw private logs, author information, local paths or template contents to GitHub. Redact and share a concise technical report. Actual user machine acceptance remains open until these steps are performed.
+
+## Existing installation: future dev10 maintenance trial
+
+Do not run the fresh-install prompt above against an existing installation. After full current-version regression and maintainer approval, follow MAINTENANCE.md from the reviewed new source checkout. Reuse the actual existing workspace and skill root, explicitly approve the compatible Python and wheelhouse, stop all other PaperFit tasks, and retain both runtimes and transaction backups. Verify current template names/default and a synthetic report in a fresh real Harness conversation after the switch. The dev10 maintenance lifecycle has been tested with synthetic packages on Linux; the real Windows upgrade remains pending. Do not replace the currently working dev8 registration until the maintainer authorizes that test.

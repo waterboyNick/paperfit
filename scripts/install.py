@@ -13,12 +13,18 @@ import uuid
 
 SOURCE = Path(__file__).resolve().parents[1]
 SCHEMA = 'paperfit-skill-install/1'
+DOCS = ('docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md','docs/TEMPLATE_DIAGNOSIS.md')
+MANAGED_FILES = {'SKILL.md','launch.py',*DOCS}
+# Keep these requirements aligned with pyproject.toml; pip resolves dependencies.
+TEXT_WHEELS = ('setuptools>=69','wheel','python-docx==1.2.0','lxml>=6,<7','Pillow>=11,<13')
+MATH_WHEEL = 'academic-mathtype-engine==1.1.0'
 
 
 class Blocked(RuntimeError):
-    def __init__(self, code, detail):
+    def __init__(self, code, detail, **context):
         super().__init__(detail)
         self.code = code
+        self.context = context
 
 
 def sha(path):
@@ -48,9 +54,9 @@ def run(args, env, *, phase, timeout):
                            stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
                            encoding='utf-8', errors='replace')
     except subprocess.TimeoutExpired as exc:
-        raise Blocked('TIMEOUT', phase+' 超时；停止重复安装。') from exc
+        raise Blocked('TIMEOUT', phase+' 超时；停止重复安装。', phase=phase) from exc
     except OSError as exc:
-        raise Blocked('PROCESS_BLOCKED', phase+' 无法启动：'+str(exc)) from exc
+        raise Blocked('PROCESS_BLOCKED', phase+' 无法启动：'+str(exc), phase=phase) from exc
     if r.returncode:
         # Never persist pip logs, registry secrets or unrelated environment data.
         detail = ''
@@ -68,7 +74,13 @@ def run(args, env, *, phase, timeout):
                 detail = '；'+', '.join(dict.fromkeys(codes)) if codes else ''
             except ValueError:
                 pass
-        raise Blocked('STEP_FAILED', f'{phase} 未通过（退出码 {r.returncode}）{detail}。')
+        # Report bounded categories, not unredacted pip stderr (which may include credentials).
+        err=(r.stdout+'\n'+r.stderr).lower()
+        hint=('PERMISSION' if any(x in err for x in ('permissionerror','permission denied','access is denied','winerror 5','errno 13'))
+              else 'NETWORK_OR_INDEX' if any(x in err for x in ('connectionerror','connection reset','readtimeout','sslerror','name resolution'))
+              else 'DEPENDENCY_RESOLUTION' if any(x in err for x in ('no matching distribution','could not find a version','resolutionimpossible'))
+              else 'UNKNOWN')
+        raise Blocked('STEP_FAILED', f'{phase} 未通过（退出码 {r.returncode}）{detail}。',phase=phase,returncode=r.returncode,failure_hint=hint)
     return r.stdout
 
 
@@ -81,6 +93,82 @@ def runtime_env(work, home, cache, temp):
                TMP=str(temp), TEMP=str(temp), TMPDIR=str(temp), PYTHONUTF8='1',
                PIP_CONFIG_FILE=os.devnull, PIP_DISABLE_PIP_VERSION_CHECK='1')
     return env
+
+
+def interpreter_candidates():
+    """Inventory only. Never install or execute an alternative automatically."""
+    paths=[sys.executable]
+    for name in ('python','python3','python3.11','python3.12','python3.13'):
+        found=shutil.which(name)
+        if found:paths.append(found)
+    launcher=shutil.which('py') if os.name=='nt' else None
+    if launcher:
+        try:
+            result=subprocess.run([launcher,'-0p'],stdin=subprocess.DEVNULL,capture_output=True,
+                                  encoding='utf-8',errors='replace',timeout=10)
+            for line in result.stdout.splitlines():
+                m=re.search(r'([A-Za-z]:[\\/].*?python\.exe)\s*$',line,re.I)
+                if m:paths.append(m.group(1))
+        except (OSError,subprocess.TimeoutExpired):
+            pass
+    return list(dict.fromkeys(os.path.abspath(x) for x in paths))[:12]
+
+
+TEMP_PROBE = """import json, os, sys, tempfile
+from pathlib import Path
+try:
+    import venv, ensurepip
+    assert sys.version_info >= (3,10), 'Python >=3.10 required'
+    with tempfile.TemporaryDirectory(dir=os.environ['TMP']) as d:
+        p=Path(d)/'probe';p.write_bytes(b'paperfit');assert p.read_bytes()==b'paperfit';p.unlink()
+    result={'status':'PASS','python':sys.version.split()[0]}
+except Exception as e:
+    result={'status':'BLOCKED','code':'TEMP_ACCESS' if isinstance(e,PermissionError) else 'TEMP_PROBE_FAILED','detail':str(e)[:300]}
+print(json.dumps(result,ensure_ascii=True))
+"""
+
+
+def base_preflight(env):
+    """Exercise the selected interpreter's own tempfile, including cleanup."""
+    try:
+        r=subprocess.run([sys.executable,'-I','-c',TEMP_PROBE],env=env,stdin=subprocess.DEVNULL,
+                         capture_output=True,encoding='utf-8',errors='replace',timeout=25)
+        info=json.loads(r.stdout)
+    except (OSError,subprocess.TimeoutExpired,ValueError) as exc:
+        raise Blocked('BASE_PREFLIGHT_FAILED','所选解释器无法完成临时目录预检。',phase='base_preflight',candidates=interpreter_candidates()) from exc
+    if r.returncode or info.get('status')!='PASS':
+        raise Blocked('BASE_PREFLIGHT_FAILED','所选解释器的实际临时目录操作受阻；请按宿主正式授权流程处理，或明确选择经批准的兼容解释器。',phase='base_preflight',probe=info,candidates=interpreter_candidates())
+    return info
+
+
+def prepare_runtime(owned,env,math,wheelhouse=None):
+    base_preflight(env)
+    run([sys.executable,'-I','-m','venv',owned],env,phase='venv',timeout=180)
+    py=owned/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
+    pip=[py,'-I','-m','pip','--isolated','--disable-pip-version-check']
+    if wheelhouse is None:
+        wheelhouse=owned/'wheelhouse';wheelhouse.mkdir()
+        run([*pip,'download','--no-input','--no-cache-dir','--only-binary=:all:',
+             '--retries','1','--timeout','15','--index-url','https://pypi.org/simple',
+             '--dest',wheelhouse,*TEXT_WHEELS,*([MATH_WHEEL] if math else [])],env,phase='wheel_acquisition',timeout=300)
+    run([*pip,'install','--no-input','--no-index','--find-links',wheelhouse,
+         '--cache-dir',env['PAPERFIT_CACHE_DIR'],str(SOURCE)+('[math]' if math else '')],env,phase='pip_install',timeout=300)
+    return py
+
+
+def cleanup(paths):
+    errors=[]
+    for p in paths:
+        if p is not None and p.exists():
+            try:shutil.rmtree(p)
+            except OSError as exc:errors.append(str(exc)[:300])
+    return errors
+
+
+def with_cleanup(exc,paths):
+    errors=cleanup(paths)
+    if not errors:return exc
+    return Blocked(getattr(exc,'code','SETUP_FAILED'),str(exc),**{**getattr(exc,'context',{}),'cleanup_status':'BLOCKED','cleanup_errors':errors})
 
 
 def probe(py, env, expected, math, work, home):
@@ -126,7 +214,7 @@ description: 使用本地 PaperFit 生成可编辑 Word、学习学校参考模�
 '''+prefix+'''
 ```
 
-不要重复安装、改动全局 PATH、复制编码器源码或调用其他 Python。模板和设置通过本地 launcher 持久保存。只在用户授权的工作区读写。
+不要重复安装、改动全局 PATH、复制编码器源码或调用其他 Python。模板和设置通过本地 launcher 持久保存。只在用户授权的工作区读写。升级仅使用维护者批准的新版源码与显式维护流程，不能覆盖现有模板或自动升级。
 
 - `doctor`：环境检查；需要公式时 `doctor --math`。先查实际能力，不能只看 PATH。
 - `template inspect REF.docx`：检查分节；`template learn REF.docx --name NAME [--section N]`：提取代表节；`template default NAME`：设置默认模板；`template list`：查看模板。
@@ -147,7 +235,7 @@ def verify_receipt(dest, workspace, expected, math):
         cfg = json.loads((dest/'install.json').read_text(encoding='utf-8'))
         if cfg.get('schema') != SCHEMA or cfg.get('workspace') != str(workspace) or cfg.get('version') != expected or cfg.get('math') != math:
             raise ValueError('mismatch')
-        expected_files = {'SKILL.md','launch.py','docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md','docs/TEMPLATE_DIAGNOSIS.md'}
+        expected_files = MANAGED_FILES
         if set(cfg['files']) != expected_files or any((dest/p).is_symlink() or sha(dest/p)!=h for p,h in cfg['files'].items()):
             raise ValueError('file mismatch')
         # Validate the managed directories rather than accepting arbitrary paths from receipt.
@@ -158,6 +246,18 @@ def verify_receipt(dest, workspace, expected, math):
         return cfg
     except (OSError,ValueError,KeyError,TypeError) as exc:
         raise Blocked('SKILL_COLLISION', '已有 PaperFit 技能与本次安装不匹配；保留原件，不覆盖或自动升级。') from exc
+
+
+def write_bundle(stage,dest,workspace,py,expected,math,dirs,mode):
+    stage.mkdir()
+    (stage/'docs').mkdir()
+    (stage/'SKILL.md').write_text(installed_skill(py,dest/'launch.py'),encoding='utf-8',newline='\n')
+    (stage/'launch.py').write_text(LAUNCHER,encoding='utf-8',newline='\n')
+    for rel in DOCS:shutil.copyfile(SOURCE/rel,stage/rel)
+    receipt=dict(schema=SCHEMA,version=expected,workspace=str(workspace),python=str(py),math=math,mode=mode,
+                 **{k:str(v) for k,v in dirs.items()},files={rel:sha(stage/rel) for rel in sorted(MANAGED_FILES)})
+    (stage/'install.json').write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding='utf-8')
+    return receipt
 
 
 def setup(args):
@@ -195,31 +295,32 @@ def setup(args):
             py=Path(os.path.abspath(args.adopt_python))
             if not py.is_file():raise Blocked('INVALID_RUNTIME','所选 Python 不存在。')
         else:
-            # Normal isolated venv installation. No global installation or hidden fallback.
             owned=state/('runtime-'+uuid.uuid4().hex)
-            run([sys.executable,'-I','-m','venv',owned],env,phase='venv',timeout=180)
-            py=owned/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
-            cmd=[py,'-I','-m','pip','--isolated','--disable-pip-version-check','install','--no-input','--cache-dir',dirs['cache']]
-            if args.wheelhouse:cmd.extend(['--no-index','--find-links',wheelhouse])
-            else:cmd.extend(['--index-url','https://pypi.org/simple'])
-            cmd.append(str(SOURCE)+('[math]' if args.math else ''))
-            run(cmd,env,phase='pip_install',timeout=600)
+            py=prepare_runtime(owned,env,args.math,wheelhouse if args.wheelhouse else None)
         probe(py,env,expected,args.math,dirs['work'],dirs['home'])
-        stage=skill_root/('.paperfit-stage-'+uuid.uuid4().hex);stage.mkdir()
-        (stage/'docs').mkdir()
-        (stage/'SKILL.md').write_text(installed_skill(py,dest/'launch.py'),encoding='utf-8',newline='\n')
-        (stage/'launch.py').write_text(LAUNCHER,encoding='utf-8',newline='\n')
-        for rel in ('docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md','docs/TEMPLATE_DIAGNOSIS.md'):shutil.copyfile(SOURCE/rel,stage/rel)
-        paths=('SKILL.md','launch.py','docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md','docs/TEMPLATE_DIAGNOSIS.md')
-        receipt=dict(schema=SCHEMA,version=expected,workspace=str(workspace),python=str(py),math=args.math,mode='adopted' if args.adopt_python else 'created',
-                     **{k:str(v) for k,v in dirs.items()},files={rel:sha(stage/rel) for rel in paths})
-        (stage/'install.json').write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding='utf-8')
+        stage=skill_root/('.paperfit-stage-'+uuid.uuid4().hex)
+        receipt=write_bundle(stage,dest,workspace,py,expected,args.math,dirs,'adopted' if args.adopt_python else 'created')
         if dest.exists() or dest.is_symlink():raise Blocked('SKILL_COLLISION','技能目录已存在，停止发布。')
         stage.rename(dest);success=True
         return dict(status='PASS',action='REGISTERED',runtime_source=receipt['mode'],skill=str(dest),python=str(py),skill_discovery='NOT_RUN',desktop_word='NOT_RUN')
-    finally:
-        if stage is not None and stage.exists():shutil.rmtree(stage)
-        if not success and owned is not None and owned.exists():shutil.rmtree(owned)
+    except Exception as exc:
+        updated=with_cleanup(exc,[stage,owned if not success else None])
+        if updated is exc:raise
+        raise updated from exc
+
+
+def preflight(args):
+    workspace=existing_dir(args.workspace)
+    scratch=workspace/('.paperfit-preflight-'+uuid.uuid4().hex);scratch.mkdir()
+    try:
+        result=base_preflight(runtime_env(scratch,scratch,scratch,scratch))
+    except Exception as exc:
+        updated=with_cleanup(exc,[scratch])
+        if updated is exc:raise
+        raise updated from exc
+    errors=cleanup([scratch])
+    if errors:raise Blocked('CLEANUP_FAILED','预检目录清理受阻。',cleanup_errors=errors)
+    return {**result,'candidates':interpreter_candidates(),'installation':'NOT_RUN'}
 
 
 def main(argv=None):
@@ -227,12 +328,12 @@ def main(argv=None):
     p.add_argument('--workspace',required=True);p.add_argument('--skill-root',required=True)
     p.add_argument('--adopt-python',help='Explicit existing isolated matching runtime; no pip installation')
     p.add_argument('--wheelhouse',help='User-approved local wheel directory; no-index install')
-    p.add_argument('--math',action='store_true');a=p.parse_args(argv)
+    p.add_argument('--math',action='store_true');p.add_argument('--preflight',action='store_true');a=p.parse_args(argv)
     try:
         if sys.version_info<(3,10):raise Blocked('PYTHON_VERSION','需要 Python 3.10 或更新版本。')
-        r=setup(a)
+        r=preflight(a) if a.preflight else setup(a)
     except Exception as e:
-        r=dict(status='BLOCKED',code=getattr(e,'code','SETUP_FAILED'),detail=str(e)[:500],skill_discovery='NOT_RUN')
+        r=dict(status='BLOCKED',code=getattr(e,'code','SETUP_FAILED'),detail=str(e)[:500],skill_discovery='NOT_RUN',**getattr(e,'context',{}))
     print(json.dumps(r,ensure_ascii=True,indent=2));return int(r['status']!='PASS')
 
 if __name__=='__main__':raise SystemExit(main())
