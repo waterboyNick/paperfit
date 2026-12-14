@@ -35,3 +35,7 @@ python scripts/maintenance.py rollback --workspace WORKSPACE --skill-root SKILL_
 ## 实机验收
 
 当前 dev10 只完成 Linux 维护层专项和合成包实际 venv/pip 生命周期测试。真实 PaperFit 完整当前源码回归、干净 Windows 依赖获取、用户真实模板升级、Windows 目录切换、实际新会话 Skill 发现及 Word/MathType 视觉编辑仍为验收项。用户现有 dev8 保持使用；维护者确认完整新版本后再授权在该环境试用。详见 LOCAL_VALIDATION_PHASE10.md。
+
+## 补充验收：完整 dev10 源码（2026-12-14）
+
+完整固定提交的78个文件已通过 Git tree 核验；97项回归在纯文字87通过/10条件跳过、含公式95通过/2条件跳过，互补全部通过。实际 dev8 与 dev10 运行包在 Linux 独立环境完成纯文字及公式模式升级和回退，旧模板/default 哈希、新增模板及旧 Skill 备份均保留。依赖采用预装 Linux 包的明确测试夹具，不能据此宣布干净环境安装成功。详见 [完整验收](LOCAL_VALIDATION_FULL_DEV10.md)。允许维护者在明确授权后继续既有 Windows dev8 的私有升级试用；保持同一工作区、实际 Skill 根及经预检的解释器，优先使用此前成功的本地 wheelhouse，不自动修改现有环境。真实 Windows 目录切换、新对话与桌面显示仍待验收。

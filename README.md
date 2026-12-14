@@ -107,3 +107,7 @@ paperfit reformat 已有论文.docx --template 毕业论文正文 --out 已排�
 ## 三节毕业论文模板学习（dev8）
 
 提供可信的封面、前置页、正文三节参考 DOCX 后，Agent 调用 `paperfit template thesis-inspect`，核对本地角色映射，再用 `paperfit template thesis-learn` 保存模板。普通的 `--template NAME` 或默认模板即可生成采用该版式的新论文。已学习模板包含独立封面、双语摘要、目录文字、页面几何、简单页眉页脚样式和页码格式，不复制参考文稿内容。dev7 新增单个双列字段表的列宽、对齐、显式边框和两列文字格式学习，以及 Word TOC 内容控件中已观察的目录样式学习。字段表须核对用途和几何后明确批准；新稿用自身字段重建，不复制参考内容。复杂封面、校徽、合并单元格、任意多节结构仍不支持；限制和使用命令见 [THESIS.md](docs/THESIS.md)。
+
+## dev10 完整验证补充
+
+完整97项回归已在互补环境通过，实际 dev8/dev10 Linux 升级与回退保留模板和默认设置（依赖使用既有测试夹具）。见 [完整验收](docs/LOCAL_VALIDATION_FULL_DEV10.md)。真实 Windows/Harness 升级与干净依赖获取仍待验收；现有用户仅在明确授权后按维护指南试用。

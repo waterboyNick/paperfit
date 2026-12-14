@@ -1,0 +1,443 @@
+{
+  "schema": "paperfit-regression-snapshot/1",
+  "baseline_commit": "cfaa063efdb4f670a088977db27889eb1d2eac4d",
+  "version": "0.1.0.dev10",
+  "expected_cases": 97,
+  "files": {
+    "docs/INPUT.md": "a692d37aa168a66dfda578c867b48d4b165eefe1",
+    "docs/REFORMAT.md": "184af99c6d144608d4df4c3bf82c6ed7b33a99ed",
+    "docs/TEMPLATE_DIAGNOSIS.md": "bb1e56d96211a4e29911c93f9e0b5e292d65b54e",
+    "docs/THESIS.md": "9bd44e4c3d47f1b2cebd349944ed6b484f97d09f",
+    "pyproject.toml": "83bdd51c2eca7de8d3825c4ec8328815bf545d90",
+    "scripts/install.py": "826501a8dbb39581744dc849812a90da5e75ba5a",
+    "scripts/maintenance.py": "749de745146ea5c9163987dad459a8f89c9bf7a1",
+    "src/paperfit/__init__.py": "c90ca025f0b708aa5f0bb48dd397e8285c08b6ee",
+    "src/paperfit/__main__.py": "13be635566e79adccc98892cc67a44e636908b35",
+    "src/paperfit/_math_worker.py": "129e00a94126b2fde69d8a3d0f0decdb8b272e11",
+    "src/paperfit/bibliography.py": "f39c8a1e068ced0b525f38c06527991b346e937c",
+    "src/paperfit/citation_keys.py": "d8b5fde7a1cf0c69aafcf85e1269aa24cb150bd5",
+    "src/paperfit/cli.py": "3c7fbb05866568829f047259ed473a9ed08160d6",
+    "src/paperfit/crossref_gate.py": "cbc5122f4de60eb35bbbf8d6c54c77b7290d9b30",
+    "src/paperfit/foundation/__init__.py": "0982dfea93149101e74279b39af602bbfbb7d1b5",
+    "src/paperfit/foundation/numbering.py": "cb63f50fc11a067517c071231a69debe8143b664",
+    "src/paperfit/front_structures.py": "b8a6f8278b8fe7058dea719a76c05562c76d1a67",
+    "src/paperfit/mathtype_release.py": "650cc7b41186beab46f43a6e89faf39c436bb0eb",
+    "src/paperfit/profiles/cn_report.json": "f3a614552f7017fd0bd651d0c4c68a87485cadd8",
+    "src/paperfit/reformat.py": "92a7169c571318954f3c37b45bbeb5414fd1c639",
+    "src/paperfit/released_math.py": "85a1911e879b1985e29a249d4599929f59d133cd",
+    "src/paperfit/report_layout.py": "4244b7eff68ef433faf5b737465d2901b359ad54",
+    "src/paperfit/role_learning.py": "144294640b914adfa3554d7c61896413ca0454aa",
+    "src/paperfit/runtime.py": "c9fdf7289c96e5fcde619fe67c3ed2148cd7a6f5",
+    "src/paperfit/style_extraction.py": "d55fe97d9869c3e86f793d7008d1f580e19fdf95",
+    "src/paperfit/styles/NOTICE.md": "4fc07fcb6d625087e6e8920449de6963bd5a4702",
+    "src/paperfit/styles/china-national-standard-gb-t-7714-2015-numeric.csl": "cc05707d5feaa7cb78df27a8da7f44de6aeb4934",
+    "src/paperfit/styles/china-national-standard-gb-t-7714-2025-numeric.csl": "c80760bad63954ab958b8ebcc1bad218de30f03e",
+    "src/paperfit/template_diagnosis.py": "08cc3e02a534eed4ed932153bd3f454ffd77215b",
+    "src/paperfit/templates.py": "1d296a419c762ba62b0457b3dbb34a7d81645804",
+    "src/paperfit/thesis.py": "cd907c7060e44b998313753f745c16c88ffe9e14",
+    "src/paperfit/thesis_layout.py": "f9479acc053d32d8f166354783d760a09ebcdb3d",
+    "src/paperfit/word_engine.py": "95798136b3e331b04d1ce48bfdae601cee4fbbca",
+    "tests/fixtures/synthetic-numeric.csl": "696d2dff8030921028d308e6764da23c1e259f4e",
+    "tests/test_core.py": "13376b4379f1492ae994fc14a8444a26210546e4",
+    "tests/test_front_structures.py": "7c5fba82b8c02ff035ff8e66b7cc6d97add01511",
+    "tests/test_install.py": "933df0e5f68fe80948efdc7c3cdff059d55364dd",
+    "tests/test_maintenance.py": "eca5a464e8c0cec832f83734734e63ee96491108",
+    "tests/test_reformat.py": "58f42e11ff88eb910382043b88a1d3ce8a9b882d",
+    "tests/test_role_learning.py": "9f8d2029d6f8c8970f5528070b0fadb5bfd4909a",
+    "tests/test_runtime.py": "443a43df7d383687eaff17a6d9f475baec1d0d17",
+    "tests/test_sections.py": "9afc07dfa8da82f0629929840e9e29022128db30",
+    "tests/test_template_diagnosis.py": "f13809ad8f6d855fc81d42f2e119d4fc153dd015",
+    "tests/test_thesis.py": "c77c55039efe852ddbd5c5340c36f80650e6c4b3",
+    "tests/test_thesis_layout.py": "d919b18a20909ddc2dd4664a36aa14d1fb46d36d"
+  },
+  "results": {
+    "test_core.Core.test_build_and_crossrefs": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_core.Core.test_csl_synthetic": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_core.Core.test_manual_bibliography": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_core.Core.test_missing_math_backend_fails_without_output": {
+      "text": "PASS",
+      "math": "SKIP"
+    },
+    "test_core.Core.test_multisection_reference_rejected": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_core.Core.test_observed_native_heading_list_is_recreated": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_core.Core.test_reference_cell_format_and_printed_heading_preserved": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_core.Core.test_reference_learn_default_and_switch": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_core.Core.test_unknown_reference_no_partial_output": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_core.NativeMath.test_invalid_formula_does_not_publish": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_core.NativeMath.test_math_and_template_preserve_payload": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_core.NativeMath.test_standalone_math_collection_preview_and_native_payloads": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_front_structures.FrontStructures.test_cover_field_mismatch_and_width_guard": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_front_structures.FrontStructures.test_native_equation_survives_cover_rebuild": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_front_structures.FrontStructures.test_table_and_toc_learning_reuse": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_front_structures.FrontStructures.test_table_review_required_and_bound": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_front_structures.FrontStructures.test_unsupported_merged_cover_and_unrelated_control": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_install.Installer.test_adopted_reuse_requires_explicit_interpreter": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_install.Installer.test_changed_managed_file_rejected": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_install.Installer.test_failed_pip_removes_only_owned_runtime": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_install.Installer.test_probe_failure_never_registers": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_install.Installer.test_register_and_reuse_preserves_template": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_install.Installer.test_unmanaged_collision_never_modified": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Bootstrap.test_explicit_wheelhouse_never_downloads": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Bootstrap.test_failure_category_without_raw_logs": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Bootstrap.test_preflight_block_before_venv": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Bootstrap.test_primary_error_not_hidden_by_cleanup": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Bootstrap.test_real_base_preflight": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Bootstrap.test_two_phase_online_commands": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_candidate_copy_modified": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_candidate_failure_preserves_old": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_candidate_template_mismatch": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_explicit_idle_and_maintenance_lock": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_recovery_when_both_switch_and_restore_blocked": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_redirected_data_blocks": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_rollback_incompatible_new_template_keeps_new_version": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_switch_failure_restores_original": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_tampered_or_extra_skill_files_block": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_upgrade_then_rollback_and_new_template_preserved": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_maintenance.Maintenance.test_wrong_transaction_never_switches": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_reformat.ExistingWord.test_external_document_and_review": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_reformat.ExistingWord.test_multisection_page_layout_blocked": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_reformat.ExistingWord.test_narrower_page_with_table_blocked": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_reformat.ExistingWord.test_native_ole_and_fields_preserved": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_reformat.ExistingWord.test_no_mapping_preserves_ambiguous": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_reformat.ExistingWord.test_page_layout_text_only": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_reformat.ExistingWord.test_protected_document_blocked": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_reformat.ExistingWord.test_stale_or_unsafe_review_blocked": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_reformat.ExistingWord.test_target_section_scope": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_role_learning.ReviewedRoles.test_cli": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_role_learning.ReviewedRoles.test_cross_section_and_rule_provenance": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_role_learning.ReviewedRoles.test_explicit_text_selection_never_copies_object": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_role_learning.ReviewedRoles.test_generation_and_default_reuse": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_role_learning.ReviewedRoles.test_mixed_samples_explicit_runs": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_role_learning.ReviewedRoles.test_reject_invalid_rule_and_sample": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_role_learning.ReviewedRoles.test_requires_review_and_no_overwrite": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_role_learning.ReviewedRoles.test_thesis_fourth_level_body_not_toc": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_blank_preview_rejected_and_metrics_recorded": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_cleanup_failure_retains_original_blocker": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_directory_probe_and_missing_path": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_failed_worker_cannot_publish_partial_document": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_math_doctor_missing_backend": {
+      "text": "PASS",
+      "math": "SKIP"
+    },
+    "test_runtime.Environment.test_missing_dependencies_reported_without_generation": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_permission_and_upstream_temp_failures": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_text_doctor_never_requires_math": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_version_constraints": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_windows_directory_creation_policy": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.Environment.test_worker_timeout_no_output_or_residual_stage": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_runtime.MathEnvironment.test_mathtext_capability_and_real_failure_no_output": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_runtime.MathEnvironment.test_present_but_failing_tex": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_runtime.MathEnvironment.test_real_fraction_and_matrix": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_sections.ReferenceSections.test_invalid_or_multicolumn_section": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_sections.ReferenceSections.test_select_section_and_reuse": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_template_diagnosis.Diagnosis.test_bad_page_start_is_detected_before_learning": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_template_diagnosis.Diagnosis.test_cli_review_save_and_build": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_template_diagnosis.Diagnosis.test_complex_paragraph_cannot_be_manually_approved": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_template_diagnosis.Diagnosis.test_fallback_multiple_sections_and_columns": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_template_diagnosis.Diagnosis.test_full_probe_is_read_only_and_not_approval": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_template_diagnosis.Diagnosis.test_manual_body_mapping_and_new_content": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_template_diagnosis.Diagnosis.test_stale_review_duplicate_and_mixed_samples_block": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_template_diagnosis.Diagnosis.test_wrong_format": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis.NationalStyles.test_both_registered_styles_and_superscript": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis.NationalStyles.test_named_style_requires_metadata_and_exclusive_selection": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis.Thesis.test_body_abstract_rejected": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis.Thesis.test_invalid_configuration_preserves_original": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis.Thesis.test_learned_body_template": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis.Thesis.test_native_payload_survives_thesis_assembly": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_thesis.Thesis.test_no_toc_and_optional_front": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis.Thesis.test_three_sections_and_toc": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis_layout.ThesisLayout.test_apply_preserves_body_and_blocks_overwrite": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis_layout.ThesisLayout.test_duplicate_and_cross_section_mapping_rejected": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis_layout.ThesisLayout.test_independent_reference_role_review_and_toc": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis_layout.ThesisLayout.test_native_math_and_cross_reference_preserved": {
+      "text": "SKIP",
+      "math": "PASS"
+    },
+    "test_thesis_layout.ThesisLayout.test_new_thesis_switch_and_content_isolation": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis_layout.ThesisLayout.test_stale_and_unconfirmed_review": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis_layout.ThesisLayout.test_unmapped_role_explicit_generic_fallback": {
+      "text": "PASS",
+      "math": "PASS"
+    },
+    "test_thesis_layout.ThesisLayout.test_unsupported_page_structure_and_existing_template": {
+      "text": "PASS",
+      "math": "PASS"
+    }
+  }
+}
