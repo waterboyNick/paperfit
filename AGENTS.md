@@ -26,3 +26,7 @@ Read docs/INSTALL.md and docs/PREVIEW_RESEARCH.md. Research renderers must stay 
 ## dev6 three-section learning
 
 Read docs/THESIS.md before modifying thesis_layout.py. Review mappings against the actual reference and bind the hash. Never copy original author/title/abstract/header text or private source style identifiers into a saved profile; report unlearned roles and unsupported structures. Apply only to freshly generated thesis front matter; validate original body XML and unchanged parts before atomic publication, then run final cross-reference and optional native math checks. Source previews are local only. The existing representative-section and conservative reformat routes retain their scope.
+
+## dev9 reviewed roles
+
+The cross-section role learner is an additional scoped typography path, not full thesis cloning. Bind the original document hash, require reviewed sample positions and typed rules, never persist source previews or infer approval. Rule-only defaults and missing roles must remain explicit. Native numbered source paragraphs supply reviewed text formatting only; no source numbering copied. Four-level generated body headings do not extend the supported native list definitions or the three-level thesis TOC. Keep real reference documents and learned profiles out of Git; retain synthetic regression fixtures and sanitized validation records. Do not auto-upgrade the working dev8 Harness installation.

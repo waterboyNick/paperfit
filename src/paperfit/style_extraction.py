@@ -261,7 +261,7 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
         notes.append(f'{key}: no reference sample, derived from {fallback}');return deepcopy(source[fallback]['p']),deepcopy(source[fallback]['r'])
     bp,br=base('body');fonts=br.get('rFonts',{});size=br.get('sz',{}).get('val','24')
     check(all(fonts.get(k) for k in ['ascii','hAnsi','eastAsia']),'Body font resolution incomplete; review source profile before applying')
-    for key in ['body','title','abstract','keywords','heading1','heading2','heading3','equation','caption','figure','cell','reference','note']:
+    for key in ['body','title','abstract','keywords','heading1','heading2','heading3','heading4','equation','caption','figure','cell','reference','note']:
         if key.startswith('heading') and key not in source:
             parent='heading1' if 'heading1' in source else 'body';p,r=base(key,parent)
         elif key=='cell' and key not in source:p,r=deepcopy(bp),deepcopy(br);notes.append('cell: no data-cell sample; derived from body (no table-style transfer)')
@@ -304,8 +304,10 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
         # In reference mode, recover observed typography and paragraph layout instead
         # of applying manuscript-oriented normalizations to observed prose roles.
         # Math/object geometry and notes retain safe engine-specific rules.
-        if page_mode=='reference' and key in source and source[key]['origin']=='observed' and key not in ('equation','figure','note'):
+        if page_mode=='reference' and key in source and source[key]['origin'] in ('observed','reviewed_rule') and key not in ('equation','figure','note'):
             p=merge(p,source[key]['p'])
+            if profile.get('reviewed_role_typography') and 'ind' in source[key]['p']:
+                p['ind']=deepcopy(source[key]['p']['ind'])
             observed_r=deepcopy(source[key]['r'])
             if 'rFonts' in observed_r:
                 observed_r['rFonts']={k:v for k,v in observed_r['rFonts'].items() if k in ('ascii','hAnsi','eastAsia','cs')}
@@ -330,7 +332,7 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
     notes.append('Cell formatting reflects the dominant observed data-cell paragraph; table borders and conditional/header table styles are not learned.')
     return out,geo,notes
 
-TARGET_ROLES={'AWTitle':'title','AWAbstract':'abstract','AWKeywords':'keywords','Heading1':'heading1','Heading2':'heading2','Heading3':'heading3','AWEquation':'equation','AWCaption':'caption','AWFigure':'figure','AWCell':'cell','AWReference':'reference','AWNote':'note','Normal':'body','AWBody':'body'}
+TARGET_ROLES={'AWTitle':'title','AWAbstract':'abstract','AWKeywords':'keywords','Heading1':'heading1','Heading2':'heading2','Heading3':'heading3','Heading4':'heading4','AWEquation':'equation','AWCaption':'caption','AWFigure':'figure','AWCell':'cell','AWReference':'reference','AWNote':'note','Normal':'body','AWBody':'body'}
 
 def add_numbering(numbering,profile):
     aid=max([int(e.get(q('abstractNumId'))) for e in numbering.findall(q('abstractNum'))]+[-1])+1
@@ -380,7 +382,7 @@ def apply(target,profile,output,page_mode='manuscript',chapter_breaks=False,grid
     for role,(p,r) in effective.items():new_style(styles,style_id(role),'AW Learned '+role,p,r,int(role[-1])-1 if role.startswith('heading') else None)
     # The heading list links to the extracted heading style. Explicit numPr is assigned only to matching prefixes.
     # Unnumbered headings have a separate style (no list linkage).
-    for i in range(1,4):
+    for i in range(1,5):
         p,r=effective[f'heading{i}'];new_style(styles,f'AWLearnedUnnumberedHeading{i}',f'AW Learned unnumbered heading {i}',p,r,i-1)
     native_levels={x['level'] for x in profile.get('numbering',[])} if page_mode=='reference' else {0,1,2}
     nid=add_numbering(num,profile) if native_levels else None

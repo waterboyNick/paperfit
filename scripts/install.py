@@ -131,6 +131,7 @@ description: 使用本地 PaperFit 生成可编辑 Word、学习学校参考模�
 - `doctor`：环境检查；需要公式时 `doctor --math`。先查实际能力，不能只看 PATH。
 - `template inspect REF.docx`：检查分节；`template learn REF.docx --name NAME [--section N]`：提取代表节；`template default NAME`：设置默认模板；`template list`：查看模板。
 - `build SOURCE.json --out NEW.docx [--template NAME]`：按 docs/INPUT.md 构造中间文稿，不改用户原文、不编造引文；毕业论文的封面、摘要、目录及分节见 docs/THESIS.md；收到参考 Word 先执行 `template diagnose` 判断支持范围。若不能完整学习，可核对代表节并用 `template body-inspect REFERENCE.docx --section N` 获取样本索引，经实际确认后 `template learn REFERENCE.docx --name NAME --review REVIEW.json`；参见 docs/TEMPLATE_DIAGNOSIS.md。若 thesis-inspect 返回 cover_table_review 对象，实际核对为双列字段表及几何后才设 approved=true，不复制旧标签和值。三节参考稿先使用 `template thesis-inspect` 保存本地检查 JSON，实际核对角色并确认后使用 `template thesis-learn REFERENCE.docx --name NAME --review REVIEW.json`；新稿继续用 --template 或默认模板，未学习角色如实提示。需要国标时提供真实文献元数据并选择 `--citation-style gbt7714-2015` 或 `gbt7714-2025`，按学校要求确认版本。目录 `UPDATE_REQUIRED` 必须告知用户。
+- 跨节文字角色：`template roles-inspect REFERENCE.docx` 后按 docs/TEMPLATE_DIAGNOSIS.md 实际核对页面所在节、角色/文字 run 与书面规则，再 `template roles-learn REFERENCE.docx --name NAME --review REVIEW.json`。只批准真实确认的样本，报告 role_provenance 与 unconfirmed_roles_used；不复制原生编号或完整学校前置页，四级正文标题保留输入编号，目录仍1–3级。
 - `inspect OLD.docx` / `reformat OLD.docx --template NAME --out NEW.docx`：按 docs/REFORMAT.md 保守重排、必要时确认角色与目标节。
 - `math CASES.json --out NEW.docx`：只在官方 MathType 后端实际可用时调用。不得替换为 OMML、纯图或临时手绘。`build` 同样支持公式。
 - `audit NEW.docx`：结构检查，仍须检查视觉与桌面编辑边界。

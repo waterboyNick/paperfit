@@ -185,7 +185,7 @@ def assemble(source, output, spec, equations):
             doc.add_paragraph(paragraph,style='PF Front Body')
         if config[key].get('keywords'):
             doc.add_paragraph(prefix+separator.join(config[key]['keywords']),style='PF Front Keywords')
-    headings=[(b.get('level',1),b['text']) for b in spec['blocks'] if b['type']=='heading']
+    headings=[(b.get('level',1),b['text']) for b in spec['blocks'] if b['type']=='heading' and b.get('level',1)<=3]
     if spec.get('references'):
         headings.append((1,word_engine.PROFILES[spec['profile']]['references']))
     if config.get('acknowledgements'):

@@ -78,7 +78,7 @@ class Manuscript:
         for b in spec['blocks']:
             k=b['type']
             if k=='heading':
-                text_ok(b.get('text'),'heading');n=b.get('level',1);require(type(n) is int and 1<=n<=3 and n<=level+1,'Heading levels cannot jump');level=n
+                text_ok(b.get('text'),'heading');n=b.get('level',1);require(type(n) is int and 1<=n<=4 and n<=level+1,'Heading levels cannot jump');level=n
             elif k=='paragraph':
                 require(b.get('style','body') in STYLES,'Unknown paragraph style');self.check_segments(b.get('content'))
             elif k=='equation':self.add_math(b['id'],b.get('latex'),False)
@@ -155,7 +155,8 @@ class Builder:
                 set_report_style(s,p,heading=heading)
         A=WD_ALIGN_PARAGRAPH
         style('Normal',p['size'],align=A.JUSTIFY,indent=p['indent'],after=p.get('body_after',6))
-        for i,size in enumerate(p.get('heading_sizes',[13,11.5,11]),1):style(f'Heading {i}',size,True,before=12,after=5,keep=True,heading=True)
+        sizes=list(p.get('heading_sizes',[13,11.5,11]));sizes=(sizes+[sizes[-1]]*4)[:4]
+        for i,size in enumerate(sizes,1):style(f'Heading {i}',size,True,before=12,after=5,keep=True,heading=True)
         style('AW Title',p['title'],True,A.CENTER,after=14,leading=1.22,keep=True,heading=True)
         style('AW Abstract',10.5,align=A.JUSTIFY,after=6,leading=1.3)
         style('AW Keywords',10.5,after=12,leading=1.2)

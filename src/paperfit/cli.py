@@ -61,6 +61,11 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
         report = word_engine.build(spec, source.parent, base)
         if learned:
             layout = style_extraction.apply(base, learned["profile"], final, page_mode="reference")
+            if "role_provenance" in learned:
+                sources=learned["role_provenance"]
+                layout["role_provenance"]={k:sources[k] for k in layout["roles_applied"] if k in sources}
+                layout["unconfirmed_roles_used"]=[k for k in layout["roles_applied"] if sources.get(k,{}).get("status","UNCONFIRMED_FALLBACK")=="UNCONFIRMED_FALLBACK"]
+                layout["scope_note"]="Approved typography on the generated body before any thesis assembly; no learned school-specific front matter, grid, or list definitions."
             gate = crossref_gate.require_complete(final)
             if report["equations"]:
                 released_math.validate_docx(final, report["equations"])
@@ -170,6 +175,12 @@ def parser():
     learn.add_argument("--name",required=True)
     learn.add_argument("--section",type=int)
     learn.add_argument("--review",type=Path)
+    ri=t.add_parser("roles-inspect")
+    ri.add_argument("reference",type=Path)
+    rl=t.add_parser("roles-learn")
+    rl.add_argument("reference",type=Path)
+    rl.add_argument("--name",required=True)
+    rl.add_argument("--review",required=True,type=Path)
     diagnose=t.add_parser("diagnose")
     diagnose.add_argument("reference",type=Path)
     bi=t.add_parser("body-inspect")
@@ -236,6 +247,12 @@ def main(argv=None):
                     result=template_diagnosis.reviewed_body(a.reference,a.name,review)
                 else:
                     result=templates.learn(a.reference,a.name,section_index=a.section)
+            elif a.action=="roles-inspect":
+                from . import role_learning
+                result=role_learning.inspect(a.reference)
+            elif a.action=="roles-learn":
+                from . import role_learning
+                result=role_learning.learn(a.reference,a.name,read_json(a.review))
             elif a.action=="diagnose":
                 from . import template_diagnosis
                 result=template_diagnosis.diagnose(a.reference)

@@ -4,7 +4,7 @@
 
 PaperFit 将可编辑 Word 排版、参考 Word 的格式学习、原生 MathType 和引文处理封装为本地 Agent Skill。不需要自建网站、云端服务或模型 API。
 
-> 当前为私有开发版 0.1.0.dev8，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；通用毕业论文组装、GB/T 7714 两版顺序编码制已通过本地合成文稿回归；经核对的三节参考模板（包括有限双列字段表与目录控件的样式学习）已进入本地专项验收；复杂学校版式、干净环境自动安装及 DeepSeek Harness 实机验证仍待完成。
+> 当前为私有开发版 0.1.0.dev9，未正式发布。通用排版基线和已有 DOCX 保守重排已通过本地合成样稿回归。可选择多节参考文档中的正文节学习格式；通用毕业论文组装、GB/T 7714 两版顺序编码制已通过本地合成文稿回归；经核对的三节参考模板（包括有限双列字段表与目录控件的样式学习）已进入本地专项验收；dev8 已在一台 Windows DeepSeek Harness 通过纯文字离线依赖安装、Skill 实际发现及真实学校代表节学习；dev9 新增跨节角色样本、经确认的书面规则和四级标题。复杂学校前置页、自动安装简化、升级及 dev9 Windows 实机验收仍待完成。
 
 ## 环境检查与受限工作区
 
@@ -95,6 +95,10 @@ paperfit reformat 已有论文.docx --template 毕业论文正文 --out 已排�
 [Skill](skills/paperfit/SKILL.md) · [路线图](docs/ROADMAP.md) · [迁移台账](docs/MIGRATION_LEDGER.md)
 
 本仓库在开源许可证和分发授权正式确认之前维持私有状态。
+
+## 跨分节角色学习与书面规范修正（dev9）
+
+当真实参考 Word 不符合固定三节结构时，可以先诊断，再用 `paperfit template roles-inspect REFERENCE.docx` 获取全篇直接段落和普通文字样本，明确选择页面几何所在节，核对角色及必要的书面格式修正后执行 `paperfit template roles-learn REFERENCE.docx --name NAME --review REVIEW.json`。新稿使用原有模板入口；报告区分样本、规则、两者组合及未确认兜底。四级标题在新稿正文中可使用，原生目录仍为1–3级。此路径只迁移文字排版，不复刻学校封面、原生列表定义、前置页、网格、脚注或复杂多节结构。详见 [角色审阅契约](docs/TEMPLATE_DIAGNOSIS.md) 和 [真实模板专项验收](docs/LOCAL_VALIDATION_PHASE9.md)。
 
 ## 模板兼容性诊断与手工样式学习（dev8）
 

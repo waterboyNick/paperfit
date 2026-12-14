@@ -6,7 +6,7 @@
 
 | block type | Required / optional |
 |---|---|
-| heading | text; level 1–3（默认1，不跳级） |
+| heading | text; level 1–4（默认1，不跳级；第四级正文标题保留输入的印刷编号，通用毕业论文目录仍为1–3级） |
 | paragraph | content; style body/abstract/keywords/reference/note |
 | equation | id, latex; numbered 默认 true |
 | table | id, caption, rows（首行表头）；widths 可选，各列比例之和为1；note 可选 |
