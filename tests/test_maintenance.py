@@ -105,6 +105,23 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(m.tree_hashes(self.dest),self.old);self.assertEqual(m.tree_hashes(txn/'retired'),new_skill)
         self.assertEqual(m.tree_hashes(self.home),current);self.assertTrue(self.new.is_dir());self.assertTrue(self.old_py.is_file())
 
+    def test_shallow_trial_and_actual_nested_probe(self):
+        txn=self.state/('upgrade-'+'b'*32);txn.mkdir()
+        trial,dirs,env=m.verified_copy(txn,self.dirs,self.data)
+        self.assertEqual(trial.parent,self.state)
+        self.assertEqual(dirs['work'],trial/'w')
+        self.assertEqual(len(trial.name),19)
+        self.assertEqual(list(dirs['work'].iterdir()),[])
+        self.assertEqual(m.tree_hashes(dirs['home']),self.data)
+        self.assertEqual(m.tree_hashes(self.home),self.data)
+
+    def test_nested_probe_failure_preserves_old_and_cleans_trial(self):
+        with patch.object(m,'probe_trial_work',side_effect=i.Blocked('PATH_PROBE_FAILED','synthetic failure',phase='maintenance_path_probe')):
+            with self.assertRaises(i.Blocked) as e:m.setup(self.args)
+        self.assertEqual(e.exception.code,'PATH_PROBE_FAILED');self.assert_old()
+        self.assertFalse(list(self.state.glob('.v-*')))
+        self.assertFalse(list(self.state.glob('upgrade-*')))
+
     def test_candidate_failure_preserves_old(self):
         def fail(path,*args):self.fake_runtime(path);raise i.Blocked('TIMEOUT','pip timed out',phase='pip_install')
         with patch.object(i,'prepare_runtime',side_effect=fail):

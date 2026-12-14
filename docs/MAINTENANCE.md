@@ -39,3 +39,7 @@ python scripts/maintenance.py rollback --workspace WORKSPACE --skill-root SKILL_
 ## 补充验收：完整 dev10 源码（2026-12-14）
 
 完整固定提交的78个文件已通过 Git tree 核验；97项回归在纯文字87通过/10条件跳过、含公式95通过/2条件跳过，互补全部通过。实际 dev8 与 dev10 运行包在 Linux 独立环境完成纯文字及公式模式升级和回退，旧模板/default 哈希、新增模板及旧 Skill 备份均保留。依赖采用预装 Linux 包的明确测试夹具，不能据此宣布干净环境安装成功。详见 [完整验收](LOCAL_VALIDATION_FULL_DEV10.md)。允许维护者在明确授权后继续既有 Windows dev8 的私有升级试用；保持同一工作区、实际 Skill 根及经预检的解释器，优先使用此前成功的本地 wheelhouse，不自动修改现有环境。真实 Windows 目录切换、新对话与桌面显示仍待验收。
+
+## dev11 Windows 路径修复
+
+维护副本位于原有工作区的 .paperfit/.v-<16 hex>，工作子目录 w，避免多层事务路径。切换前增加已知嵌套深度的实际文件读写、替换和清理探针。原工作区与永久模板库、运行环境、技能根目录保持不变。若路径预算或探针失败，停止维护，不迁移当前安装或修改系统设置；保留错误细节供维护者排查。完整回归见 LOCAL_VALIDATION_PHASE11.md。

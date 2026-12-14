@@ -59,14 +59,17 @@ def run(args, env, *, phase, timeout):
         raise Blocked('PROCESS_BLOCKED', phase+' 无法启动：'+str(exc), phase=phase) from exc
     if r.returncode:
         # Never persist pip logs, registry secrets or unrelated environment data.
-        detail = ''
+        detail = '';diagnostics=[]
         if phase.startswith('doctor') or phase.startswith('self-test'):
             try:
                 report = json.loads(r.stdout)
                 codes = []
                 def collect(x):
                     if isinstance(x, dict):
-                        if 'code' in x:codes.append(str(x['code']))
+                        if 'code' in x:
+                            codes.append(str(x['code']))
+                            if len(diagnostics)<8:
+                                diagnostics.append({k:str(x[k])[:500] for k in ('code','phase','detail') if k in x})
                         for v in x.values():collect(v)
                     elif isinstance(x, list):
                         for v in x:collect(v)
@@ -80,7 +83,8 @@ def run(args, env, *, phase, timeout):
               else 'NETWORK_OR_INDEX' if any(x in err for x in ('connectionerror','connection reset','readtimeout','sslerror','name resolution'))
               else 'DEPENDENCY_RESOLUTION' if any(x in err for x in ('no matching distribution','could not find a version','resolutionimpossible'))
               else 'UNKNOWN')
-        raise Blocked('STEP_FAILED', f'{phase} 未通过（退出码 {r.returncode}）{detail}。',phase=phase,returncode=r.returncode,failure_hint=hint)
+        if any(x.get('code')=='MISSING_PATH' for x in diagnostics):hint='PATH_OR_MISSING_FILE'
+        raise Blocked('STEP_FAILED', f'{phase} 未通过（退出码 {r.returncode}）{detail}。',phase=phase,returncode=r.returncode,failure_hint=hint,**({'child_diagnostics':diagnostics} if diagnostics else {}))
     return r.stdout
 
 

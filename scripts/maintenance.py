@@ -110,12 +110,41 @@ def check_templates(py,env):
     return {'names':sorted(x['name'] for x in obj['templates']),'default':obj.get('default')}
 
 
-def verified_copy(txn,dirs,before):
-    """Only a local disposable copy is exposed to candidate probes."""
-    trial=txn/('test-'+uuid.uuid4().hex);trial.mkdir()
+def probe_file(work):
+    # dev8 self-test -> build -> word writer each add a .paperfit-UUID directory.
+    return work.joinpath(*(['.paperfit-'+'0'*32]*3),'staged.docx')
+
+
+def path_units(path):
+    return len(str(path).encode('utf-16-le'))//2
+
+
+def probe_trial_work(work):
+    target=probe_file(work)
+    units=path_units(target)
+    # Use the conservative legacy Windows budget regardless of registry policy.
+    if os.name=='nt' and units>=260:
+        raise Blocked('PATH_BUDGET_EXCEEDED','当前授权工作区无法容纳旧版自检的已知嵌套路径。请选择宿主明确授权的更短工作区；不修改系统长路径设置。',phase='maintenance_path_probe',path_units=units)
+    top=work/('.paperfit-'+'0'*32)
     try:
-        trial_dirs={k:trial/k for k in dirs}
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'paperfit path probe')
+        require(target.read_bytes()==b'paperfit path probe','PATH_PROBE_FAILED','维护路径读回不一致。')
+        target.replace(target.with_name('check.docx'))
+    except Exception as exc:
+        failure=Blocked('PATH_PROBE_FAILED',str(exc)[:500],phase='maintenance_path_probe',path_units=units)
+        raise installer.with_cleanup(failure,[top]) from exc
+    errors=installer.cleanup([top])
+    if errors:raise Blocked('CLEANUP_FAILED','维护路径探针清理受阻。',phase='maintenance_path_probe',path_units=units,cleanup_errors=errors)
+
+
+def verified_copy(txn,dirs,before):
+    """Keep temporary engine work shallow; the transaction retains only backups."""
+    trial=txn.parent/('.v-'+uuid.uuid4().hex[:16]);trial.mkdir()
+    try:
+        trial_dirs={k:trial/v for k,v in (('work','w'),('home','h'),('cache','c'),('temp','t'))}
         for k in ('work','cache','temp'):trial_dirs[k].mkdir()
+        probe_trial_work(trial_dirs['work'])
         shutil.copytree(dirs['home'],trial_dirs['home'])
         require(tree_hashes(trial_dirs['home'])==before and tree_hashes(dirs['home'])==before,
                 'DATA_CHANGED','模板或设置在复制期间发生变化，停止维护。')
