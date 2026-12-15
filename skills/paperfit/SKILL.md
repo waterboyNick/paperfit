@@ -49,3 +49,8 @@ See docs/INSTALL.md. For an approved local checkout and authorized existing work
 ## dev10 maintenance boundary
 
 Ordinary document tasks never install or upgrade a working PaperFit environment. A maintenance task requires the user's explicit permission, a reviewed source version, authorized actual workspace and skill discovery paths, and confirmation that all other PaperFit tasks have finished. Read docs/INSTALL.md and docs/MAINTENANCE.md in that source. The standalone maintenance entrypoint validates old/new isolated runtimes using a disposable local copy of the template library; it retains the original runtime and receipt backup. Do not manually overwrite installed files, modify ACLs, terminate unrelated processes, or repeatedly retry denied operations. A successful local switch is distinct from actual host discovery and visual/desktop validation. Current dev10 maintenance is still in private development testing.
+
+## dev13 完整论文结构审阅
+- 对完整论文参考先运行 `template thesis-plan-inspect REFERENCE.docx`，核对原件结构（节几何、源页码、表格、原生编号）与 `roles-inspect` 文字样本；先 `roles-learn` 保存正文，再按 docs/THESIS.md 构造 `paperfit-thesis-plan/2` 审阅文件，运行 `template thesis-plan REFERENCE.docx --base BODY --name NEW --review REVIEW.json`。只在真实核对后 APPROVED；实际样本、书面规则与兜底分别标记。新模板单独保存，默认不切换。
+- 选择真实需要的独立分区、页码续排或重启、独立/行内摘要、标题/作者专业等新稿信息、简单双列填写线表格，以及明确的原生编号方案；原生编号使用不含编号前缀的正文标题，不能将原有静态编号无声删除。目录仍为1–3级，初始缓存不含虚构页码，用户在 Word 中更新整个目录。
+- 结构计划通过不等于校规认证。原件校徽、复杂封面、正式声明文字、签名、脚注、网格等未迁移内容单独告知；新稿须用用户提供的文字和资产。不得在字体、分页或桌面未核验时声称视觉通过。

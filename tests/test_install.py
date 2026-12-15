@@ -30,6 +30,8 @@ class Installer(unittest.TestCase):
         self.assertEqual(second['action'],'REUSED');self.assertEqual(probe.call_count,2)
         self.assertEqual((self.dest/'install.json').read_bytes(),receipt);self.assertEqual(sentinel.read_text(),'template')
         self.assertIn(str(self.dest/'launch.py'),(self.dest/'SKILL.md').read_text(encoding='utf-8'))
+        self.assertIn('template thesis-plan-inspect',(self.dest/'SKILL.md').read_text(encoding='utf-8'))
+        self.assertIn('paperfit-thesis-plan/2',(self.dest/'SKILL.md').read_text(encoding='utf-8'))
 
     def test_unmanaged_collision_never_modified(self):
         self.dest.mkdir();p=self.dest/'SKILL.md';p.write_text('original')

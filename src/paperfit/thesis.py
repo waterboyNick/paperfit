@@ -42,9 +42,9 @@ def validate(config, spec):
     check(isinstance(config, dict) and set(config) <= {'cover','abstract','abstract_en','toc','body_header','acknowledgements','declarations','appendices'},
           'Invalid thesis configuration')
     cover = config.get('cover')
-    check(isinstance(cover, dict) and set(cover) <= {'institution','label','fields'}, 'Invalid thesis cover')
+    check(isinstance(cover, dict) and set(cover) <= {'institution','label','fields','date'}, 'Invalid thesis cover')
     text(spec.get('title'), 'title', 240)
-    for key in ('institution', 'label'):
+    for key in ('institution', 'label', 'date'):
         if key in cover:
             text(cover[key], key, 120)
     fields = cover.get('fields', [])
@@ -57,8 +57,10 @@ def validate(config, spec):
         if key not in config:
             continue
         a=config[key]
-        check(isinstance(a,dict) and set(a)<= {'paragraphs','keywords'}, 'Invalid '+key)
+        check(isinstance(a,dict) and set(a)<= {'paragraphs','keywords','title','metadata'}, 'Invalid '+key)
         strings(a.get('paragraphs'),key,maximum=12)
+        if 'title' in a:text(a['title'],key+' title',240)
+        if 'metadata' in a:strings(a['metadata'],key+' metadata',maximum=6)
         if 'keywords' in a:
             strings(a['keywords'],key+' keywords',maximum=12)
     check(type(config.get('toc',True)) is bool, 'toc must be boolean')
@@ -169,8 +171,16 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
     check(len(doc.sections)==1,'Thesis requires a generated single-section body')
     body=doc.element.body;original=list(body)[:-1]
     check(original and original[0].tag==qn('w:p') and ''.join(n.text or '' for n in original[0].iter(qn('w:t')))==spec['title'], 'Generated body title mismatch')
-    from . import thesis_plan
+    from . import thesis_plan, thesis_structure as ts
     if plan is not None:thesis_plan.validate(plan)
+    v2=plan is not None and plan['schema']==thesis_plan.SCHEMA_V2
+    zone_names=ts.active_pages(plan['structure'],config) if v2 else ['cover','front','body']
+    check(v2 or 'date' not in config['cover'],'Cover date requires a reviewed structure v2 plan')
+    for key in ('abstract','abstract_en'):
+        for field,role in [('title',key+'_title'),('metadata',key+'_meta')]:
+            if field in config.get(key,{}):
+                check(v2 and role in plan['structure'].get('abstract_metadata_styles',{}),'Abstract metadata requires reviewed role '+role)
+    scheme=plan['structure']['heading_numbering'] if v2 else 'printed'
     check(plan is not None or not any(k in config for k in ('declarations','appendices')),'Declarations and appendices require a reviewed thesis plan')
     def st(role,legacy):return thesis_plan.style_name(role) if plan is not None else legacy
     if plan is None or not plan['body_title']:original=original[1:]
@@ -189,6 +199,7 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
         if h is not None:
             hp=Paragraph(h,doc._body);hp.style=st('reference_heading','Heading 1');hp.paragraph_format.page_break_before=plan['reference_new_page']
         # Intentional heading role/page-break change only. All original content and object markup are retained.
+    heading_items,native_id=ts.add_native_numbering(doc,original,spec,scheme)
     canonical=[etree.tostring(n,method='c14n') for n in original]
     for node in list(body)[:-1]:
         body.remove(node)
@@ -196,35 +207,52 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
         doc.add_paragraph(cover['institution'],style=st('cover_institution','PF Cover Institution'))
     doc.add_paragraph(cover.get('label','毕业论文'),style=st('cover_label','PF Cover Label'))
     doc.add_paragraph(spec['title'],style=st('cover_title','PF Cover Title'))
-    for row in cover.get('fields',[]):
-        doc.add_paragraph(row['label']+'：'+row['value'],style=st('cover_field','PF Cover Field'))
-    for item in config.get('declarations',[]):
-        p=doc.add_paragraph(item['title'],style=st('declaration_heading','PF Front Heading'));p.paragraph_format.page_break_before=True
+    if v2 and plan['structure']['cover_table']:
+        if cover.get('fields'):ts.create_cover_table(doc,plan,cover['fields'])
+    else:
+        for row in cover.get('fields',[]):
+            doc.add_paragraph(row['label']+'：'+row['value'],style=st('cover_field','PF Cover Field'))
+    if 'date' in cover:doc.add_paragraph(cover['date'],style=st('cover_field','PF Cover Field'))
+    if v2 and config.get('declarations'):doc.add_section(WD_SECTION.NEW_PAGE)
+    for index,item in enumerate(config.get('declarations',[])):
+        p=doc.add_paragraph(item['title'],style=st('declaration_heading','PF Front Heading'));p.paragraph_format.page_break_before=(not v2 or index>0)
         for paragraph in item['paragraphs']:doc.add_paragraph(paragraph,style=st('declaration_body','PF Front Body'))
-    doc.add_section(WD_SECTION.NEW_PAGE)
+    if not v2:doc.add_section(WD_SECTION.NEW_PAGE)
     first=True
     for key,title,separator,prefix in [('abstract','摘 要','；','关键词：'),('abstract_en','ABSTRACT','; ','Keywords: ')]:
         if key not in config:
             continue
+        if v2:doc.add_section(WD_SECTION.NEW_PAGE)
+        inline=v2 and plan['structure']['abstract_modes'][key]=='bracket_inline'
+        if 'title' in config[key]:doc.add_paragraph(config[key]['title'],style=st(key+'_title','PF Front Heading'))
+        for row in config[key].get('metadata',[]):doc.add_paragraph(row,style=st(key+'_meta','PF Front Body'))
         if plan is not None:title='摘要' if key=='abstract' else 'Abstract'
-        p=doc.add_paragraph(title,style=st(key+'_heading','PF Front Heading'))
-        p.paragraph_format.page_break_before=not first;first=False
-        for paragraph in config[key]['paragraphs']:
-            doc.add_paragraph(paragraph,style=st(key+'_body','PF Front Body'))
+        if not inline:
+            p=doc.add_paragraph(title,style=st(key+'_heading','PF Front Heading'))
+            p.paragraph_format.page_break_before=not first and not v2
+        first=False
+        for j,paragraph in enumerate(config[key]['paragraphs']):
+            if inline and j==0:
+                p=doc.add_paragraph(style=st(key+'_body','PF Front Body'))
+                label=p.add_run('[摘要] ' if key=='abstract' else '[Abstract] ')
+                thesis_plan.apply_inline_label(label,plan['styles'][key+'_heading'])
+                p.add_run(paragraph)
+            else:doc.add_paragraph(paragraph,style=st(key+'_body','PF Front Body'))
         if config[key].get('keywords'):
             if plan is None:doc.add_paragraph(prefix+separator.join(config[key]['keywords']),style='PF Front Keywords')
             else:
                 p=doc.add_paragraph(style=st('keywords' if key=='abstract' else 'keywords_en','PF Front Keywords'))
-                p.add_run('关键词：' if key=='abstract' else 'Key words: ').bold=True
+                p.add_run(('[关键词] ' if key=='abstract' else '[Key Words] ') if inline else ('关键词：' if key=='abstract' else 'Key words: ')).bold=True
                 p.add_run(separator.join(config[key]['keywords'])).bold=False
-    headings=[(b.get('level',1),b['text']) for b in spec['blocks'] if b['type']=='heading' and b.get('level',1)<=3]
+    headings=[(level,(label+' ' if label is not None else '')+title) for level,title,label in heading_items if level<=3]
     if spec.get('references'):
         headings.append((1,word_engine.PROFILES[spec['profile']]['references']))
     for item in config.get('appendices',[]):headings.append((1,item['title']))
     if config.get('acknowledgements'):
         headings.append((1,'致谢'))
     if config.get('toc',True):
-        p=doc.add_paragraph('目录' if plan is not None else '目 录',style=st('toc_heading','PF Front Heading'));p.paragraph_format.page_break_before=not first
+        if v2:doc.add_section(WD_SECTION.NEW_PAGE)
+        p=doc.add_paragraph('目录' if plan is not None else '目 录',style=st('toc_heading','PF Front Heading'));p.paragraph_format.page_break_before=not first and not v2
         add_toc(doc,headings)
     doc.add_section(WD_SECTION.NEW_PAGE)
     start=len(body)-1
@@ -241,9 +269,21 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
             doc.add_paragraph(paragraph,style=st('ack_body','AWLearnedBody' if learned else 'Normal'))
     doc.settings.odd_and_even_pages_header_footer=False
     for i,sec in enumerate(doc.sections):
-        section_format(sec,i,config.get('body_header'))
+        zone=zone_names[i]
+        if v2:
+            # Independent stories, with the explicitly reviewed page scheme.
+            section_format(sec,0,None)
+            if zone=='body' and config.get('body_header'):sec.header.paragraphs[0].add_run(config['body_header'])
+            policy=plan['structure']['page_numbers'][zone]
+            if policy['format']!='none':
+                pn=OxmlElement('w:pgNumType');pn.set(qn('w:fmt'),policy['format'])
+                if policy['start'] is not None:pn.set(qn('w:start'),str(policy['start']))
+                sec._sectPr.insert_element_before(pn,'w:cols','w:formProt','w:vAlign','w:noEndnote','w:titlePg','w:textDirection','w:bidi','w:rtlGutter','w:docGrid','w:sectPrChange')
+                word_engine.field(sec.footer.paragraphs[0],'PAGE','')
+                sec.footer.paragraphs[0]._p.xpath('.//w:fldChar')[0].set(qn('w:dirty'),'true')
+        else:section_format(sec,i,config.get('body_header'))
         if plan is not None:
-            thesis_plan.section_geometry(sec,plan['geometry'][('cover','front','body')[i]])
+            thesis_plan.section_geometry(sec,plan['geometry'][zone])
             sec.header.paragraphs[0].style=st('header','PF Header Footer')
             sec.footer.paragraphs[0].style=st('footer','PF Header Footer')
     with staging(output.parent) as td:
@@ -259,6 +299,15 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
         root=sx.xml(after['word/document.xml']);newbody=root.find(qn('w:body'))
         check([etree.tostring(n,method='c14n') for n in list(newbody)[start:start+len(original)]]==canonical,'Thesis assembly changed body XML')
         allowed={'word/document.xml','word/styles.xml','word/settings.xml','word/_rels/document.xml.rels','[Content_Types].xml'}
+        if native_id is not None:
+            allowed.add('word/numbering.xml')
+            bn,an=sx.xml(before['word/numbering.xml']),sx.xml(after['word/numbering.xml'])
+            # Only one appended multilevel definition and one linked list may change.
+            old_nodes=[etree.tostring(x,method='c14n') for x in bn]
+            new_num=next(x for x in an.findall(qn('w:num')) if x.get(qn('w:numId'))==str(native_id))
+            aid=sx.val(new_num,'abstractNumId')
+            new_ab=next(x for x in an.findall(qn('w:abstractNum')) if x.get(qn('w:abstractNumId'))==aid)
+            check([etree.tostring(x,method='c14n') for x in an if x is not new_num and x is not new_ab]==old_nodes,'Existing numbering definitions changed')
         preserved=[n for n in before if n not in allowed and not n.startswith(('word/header','word/footer'))]
         check(all(n in after and before[n]==after[n] for n in preserved),'Thesis assembly changed unrelated package parts: '+str([n for n in preserved if n not in after or before[n]!=after[n]]))
         # The same rIds referenced by unchanged body XML must retain their targets.
@@ -267,7 +316,7 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
                     for n in sx.xml(pack['word/_rels/document.xml.rels'])
                     if not n.get('Type','').endswith(('/header','/footer'))}
         check(rels(before)==rels(after),'Thesis assembly changed original non-story relationships')
-        check(len(Document(staged).sections)==3,'Invalid thesis sections')
+        check(len(Document(staged).sections)==len(zone_names),'Invalid thesis sections')
         gate=crossref_gate.require_complete(staged)
         if equations:
             released_math.validate_docx(staged,equations)
@@ -275,7 +324,7 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
         check(plan_report is None or plan_report['status']=='PASS','Planned thesis checks failed: '+str(plan_report and plan_report['failed']))
         staged.replace(output)
     return {'status':'PASS','scope':'generic thesis front matter around preserved generated body',
-            'sections':['cover','front_roman','body_decimal'], 'body_xml_preserved':True,'reference_heading_restyled':h is not None,
+            'sections':zone_names if v2 else ['cover','front_roman','body_decimal'], 'body_xml_preserved':True,'body_xml_preservation_scope':'after explicitly approved bibliography heading and native heading numbering changes','heading_numbering':scheme,'reference_heading_restyled':h is not None,
             'unchanged_package_parts':len(preserved),'toc_entries':len(headings) if config.get('toc',True) else 0,
             'toc_state':'UPDATE_REQUIRED' if config.get('toc',True) else 'NOT_REQUESTED',
             'plan_audit':plan_report,'institution_conformance':'NOT_VERIFIED','desktop_word':'NOT_RUN','cross_reference_audit':gate}

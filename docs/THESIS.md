@@ -72,4 +72,45 @@ paperfit build manuscript.json --template my-thesis --out new-thesis.docx
 
 Use `template roles-inspect` and `template roles-learn` to learn a reviewed body-only role template. Then use `template thesis-plan REFERENCE --base BODY_TEMPLATE --name THESIS_TEMPLATE --review REVIEW.json`. This review uses `paperfit-thesis-plan/1`, the reference SHA-256, `review_status: APPROVED`, selected one-based source `sections` (`cover`, `front`, `body`), `body_title`, `reference_new_page`, and `styles` with all 23 roles from `paperfit.thesis_plan.ROLES`. Each role has `values` (typed rules from `role_learning.RULE_FIELDS`) and `evidence` mapping each property to `rule`, `sample`, or `default`. Use the actual source and written requirements to review values. Defaults must be disclosed; a passed plan audit is not school certification.
 
-Build with the named plan and a manuscript containing the `thesis` object. Optional `thesis.declarations` and `thesis.appendices` contain objects with `title` and `paragraphs`; declaration content must come from the user or be clearly marked as a synthetic benchmark. The plan independently formats the cover, declaration, bilingual abstracts, keywords, TOC, bibliography heading, appendices, acknowledgements, headers and footers. The engine preserves the existing native equation and cross-reference checks. It checks the output plan's properties before publication. No source logo, signed declaration, or school-specific page is copied. Only three output section zones, top-level TOC 1–3, and printed heading prefixes are supported here. Grid definition is retained with snapping disabled. The native TOC requires an actual field update. Existing unplanned report and thesis flows remain available. Do not overwrite a saved template; plan templates have a separate schema and are not accepted by the conservative reformat path.
+Build with the named plan and a manuscript containing the `thesis` object. Optional `thesis.declarations` and `thesis.appendices` contain objects with `title` and `paragraphs`; declaration content must come from the user or be clearly marked as a synthetic benchmark. The plan independently formats the cover, declaration, bilingual abstracts, keywords, TOC, bibliography heading, appendices, acknowledgements, headers and footers. The engine preserves the existing native equation and cross-reference checks. It checks the output plan's properties before publication. No source logo, signed declaration, or school-specific page is copied. Only three output section zones, top-level TOC 1–3, and printed heading prefixes are supported here. Grid definition is retained with snapping disabled. The native TOC requires an actual field update. Existing unplanned report and thesis flows remain available. Do not overwrite a saved template; plan templates carry a distinct nested composition-plan schema and are not accepted by the conservative reformat path.
+
+## dev13：独立分区与原生标题编号（plan/2）
+
+旧 `paperfit-thesis-plan/1` 模板仍按原有三节行为生成，不需要迁移，不改写存量模板。新版以同一原件的 SHA-256 绑定正文模板及经明确核对的结构；使用新模板名。
+
+1. `paperfit template thesis-plan-inspect REF.docx`：只读检查源分节、几何、页码属性、图片数量、表格列宽/合并/边框和实际编号样本。源页码属性或样本索引只是证据，不能自动认定为学校的要求。
+2. `template roles-inspect` → 核对真实正文样本/规则 → `template roles-learn REF.docx --name BODY --review BODY.json`。保留原有角色溯源。若最终标题需要原生编号，文稿标题输入纯文字，不带已打印的章节编号。
+3. 另行构造 plan/2 审阅文件，保存当前原件哈希，全部 23 个原 plan 样式项（每项 values/evidence）、body_title、reference_new_page 和明确选择的源节。仅在实际核对后设置 APPROVED。运行 `template thesis-plan REF.docx --base BODY --name NEW --review PLAN.json`。新版模板状态为 REVIEWED_PLAN_VISUAL_REQUIRED。
+
+plan/2 相对于 plan/1 增加以下结构（示例参数仅用于演示；实际值须核对参考稿）：
+
+~~~json
+{
+  "schema": "paperfit-thesis-plan/2",
+  "sections": {"cover": 2, "declaration": 3, "abstract": 4, "abstract_en": 4, "toc": 4, "body": 5},
+  "structure": {
+    "page_numbers": {
+      "cover": {"format":"none","start":null},
+      "declaration": {"format":"none","start":null},
+      "abstract": {"format":"upperRoman","start":1},
+      "abstract_en": {"format":"upperRoman","start":null},
+      "toc": {"format":"upperRoman","start":null},
+      "body": {"format":"decimal","start":1}
+    },
+    "abstract_modes": {"abstract":"separate","abstract_en":"separate"},
+    "heading_numbering": "chinese4",
+    "cover_table": null
+  }
+}
+~~~
+
+该片段不含必需的 source_sha256、review_status、styles、body_title、reference_new_page；不能直接作为批准文件。六个逻辑区按实际稿件启用，未提供的声明/中文摘要/英文摘要/目录不会制造空分节。每区由实际源节提供页面几何。前置页使用独立下一页分节，格式可为 none、decimal、upperRoman、lowerRoman；start=null 表示连续同种页码（未编号区不能带起始值，编号首次出现或格式变化必须明确重启）。页脚 PAGE 是原生域，无人计算的缓存为空；最终页码需要 Word 更新。独立页眉、页脚及 section geometry 均需检查。暂不支持任意连页布局、正文任意分节、混合单双栏、首页与奇偶页独立页眉。
+
+- abstract_modes: separate 为独立标题，bracket_inline 为 `[摘要] ` / `[Abstract] ` 行内标签；对应 heading 角色只在行内使用其字符属性，不套用独立标题段落属性。关键词行标签保持加粗、值不加粗，行内模式用方括号标签。
+- optional structure.abstract_metadata_styles: 可提供 abstract_title / abstract_meta / abstract_en_title / abstract_en_meta，各自仍为 values/evidence 格式。对应稿件 thesis.abstract 或 abstract_en 可提供 title（字符串）、metadata（最多6条字符串）。只有对应角色经核对后才允许生成，缺少角色明确拒绝。使用新稿提供的题名、作者/专业/导师等信息，不从参考文本填入。
+- heading_numbering: printed 保持输入；decimal3 为 1 / 1.1 / 1.1.1，第四级不自动编号；decimal4 共四级；chinese4 为 一、 / （一） / 1. / （1）。不导入源 list ID。编号方案由经确认的规范选择，自动按层级递增与下级重置。新鲜独立 Word 多级列表仅作用于生成的正文标题；已带静态前缀的数字标题应先明确改为语义标题，不能由引擎猜测并剥除。参考文献、附录、致谢不进入章编号。TOC 仍1–3级；真实标题缓存包含计算的章编号，不虚构页码。Word 更新目录及插入/删除标题后的自动重排需实机验证。
+- cover_table 可为 null（普通字段段落），或包含 geometry（widths 两列 twips、alignment、显式 borders，同 dev7 的受限表格边框定义）、value_rule（none 或 bottom_line）、label_style/value_style（各自 values/evidence）。仅允许普通双列标签/输入值表，逐行重建，不拷贝表格内容。bottom_line 在值列单元格生成原生底边线，可支持常见填写线。封面日期可作为新稿 thesis.cover.date 独立输入；不会自动复制图片、校徽、签名、复杂边框或正式声明。检查实际列宽、文稿字段值、格式、边框和行数。复杂学校封面仍需人工核对。
+- 实际构建对新分区、页码重启/续排、PAGE 域、行内字符属性、覆盖角色数量、表格、独立原生编号和初始 TOC 标题缓存进行检查。正文 XML 除有意设置的参考文献标题与新原生编号外保持一致；既有编号定义、非目标文档部件及原生公式载荷保护。报告中列出兜底属性。图片/公式使用自动行高，正文固定行距保持。
+- 建议使用明确的模板名称构建，不切换已有默认。旧 dev11 无法认识新 plan 模板；正式维护器当前默认模板的合成报告探针也不支持必须 thesis 的 plan 默认模板。Windows 回退验收前仅在隔离测试区学习新 plan；若必须回退且新版模板已写入真实库，维护器应安全阻塞，不能删除或改写用户模板来强行回退。
+
+所有校规、视觉、Word 域刷新及桌面编辑仍需分层验收。见 [Windows 验收流程](WINDOWS_ACCEPTANCE_DEV13.md)。

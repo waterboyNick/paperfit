@@ -1,0 +1,26 @@
+{
+  "schema_version": "2.0",
+  "profile": "CN_REPORT",
+  "title": "图书馆座位预约机制排版样稿",
+  "thesis": {
+    "cover": {"institution": "示例大学", "label": "本科生毕业论文（合成样稿）", "fields": [{"label":"学院","value":"示例学院"},{"label":"作者","value":"合成样稿"}]},
+    "declarations": [{"title":"样稿说明","paragraphs":["本文件仅供排版验收，不代表真实研究或署名授权。"]}],
+    "abstract": {"paragraphs":["本文通过合成数据演示座位预约统计和论文排版。采用80个座位作为容量，比较两个时段的占用量。"],"keywords":["座位预约","资源利用率"]},
+    "abstract_en": {"paragraphs":["This synthetic specimen illustrates seat reservation statistics and thesis formatting."],"keywords":["seat reservation","utilization"]},
+    "body_header": "本科生毕业论文（合成样稿）",
+    "appendices": [{"title":"附录","paragraphs":["每个时段设定80个座位。数据为合成示例。"]}],
+    "acknowledgements": ["感谢参与格式验收的人员。"]
+  },
+  "blocks": [
+    {"type":"heading","level":1,"text":"研究背景"},
+    {"type":"paragraph","content":"本样稿仅使用合成数据检查章节结构和正文格式。"},
+    {"type":"heading","level":2,"text":"研究设计"},
+    {"type":"heading","level":3,"text":"统计口径"},
+    {"type":"heading","level":4,"text":"容量设定"},
+    {"type":"paragraph","content":"每个时段设定80个座位，不涉及真实调查。"},
+    {"type":"heading","level":1,"text":"结果示例"},
+    {"type":"paragraph","content":["统计结果见表",{"ref":"seat"},"。"]},
+    {"type":"table","id":"seat","caption":"合成占用数据","rows":[["时段","座位数","占用数"],["1","80","42"],["2","80","56"]]},
+    {"type":"paragraph","content":"两时段的占用量分别为42和56。"}
+  ]
+}

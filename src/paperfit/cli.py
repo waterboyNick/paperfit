@@ -198,6 +198,8 @@ def parser():
     tl.add_argument("reference",type=Path)
     tl.add_argument("--name",required=True)
     tl.add_argument("--review",required=True,type=Path)
+    pi=t.add_parser("thesis-plan-inspect")
+    pi.add_argument("reference",type=Path)
     tp=t.add_parser("thesis-plan")
     tp.add_argument("reference",type=Path)
     tp.add_argument("--base",required=True)
@@ -276,6 +278,9 @@ def main(argv=None):
             elif a.action=="thesis-learn":
                 from . import thesis_layout
                 result=thesis_layout.learn(a.reference,a.name,read_json(a.review))
+            elif a.action=="thesis-plan-inspect":
+                from . import thesis_plan
+                result=thesis_plan.inspect(a.reference)
             elif a.action=="thesis-plan":
                 from . import thesis_plan
                 result=thesis_plan.learn(a.reference,a.base,a.name,read_json(a.review))
