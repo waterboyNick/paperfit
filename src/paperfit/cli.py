@@ -52,6 +52,10 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
         bib_report["registered_style"] = citation_style
     name = None if builtin else (template or templates.default_name(root))
     learned = templates.get(name, root) if name else None
+    if learned and "thesis_plan" in learned:
+        from . import thesis_plan
+        thesis_plan.validate(learned["thesis_plan"])
+        if "thesis" not in spec:raise ValueError("此模板需要完整 thesis 文稿，不能按普通报告生成。")
     if learned and "thesis_layout" in learned:
         from . import thesis_layout
         thesis_layout.validate_layout(learned["thesis_layout"])
@@ -77,7 +81,7 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
         thesis_report = None
         if "thesis" in spec:
             assembled = Path(td) / "thesis.docx"
-            thesis_report = thesis.assemble(staged, assembled, spec, report["equations"])
+            thesis_report = thesis.assemble(staged, assembled, spec, report["equations"], plan=learned.get("thesis_plan") if learned else None, profile=learned["profile"] if learned else None)
             gate = thesis_report["cross_reference_audit"]
             staged = assembled
             if learned and "thesis_layout" in learned:
@@ -194,6 +198,11 @@ def parser():
     tl.add_argument("reference",type=Path)
     tl.add_argument("--name",required=True)
     tl.add_argument("--review",required=True,type=Path)
+    tp=t.add_parser("thesis-plan")
+    tp.add_argument("reference",type=Path)
+    tp.add_argument("--base",required=True)
+    tp.add_argument("--name",required=True)
+    tp.add_argument("--review",required=True,type=Path)
     t.add_parser("list")
     show=t.add_parser("show")
     show.add_argument("name")
@@ -267,6 +276,9 @@ def main(argv=None):
             elif a.action=="thesis-learn":
                 from . import thesis_layout
                 result=thesis_layout.learn(a.reference,a.name,read_json(a.review))
+            elif a.action=="thesis-plan":
+                from . import thesis_plan
+                result=thesis_plan.learn(a.reference,a.base,a.name,read_json(a.review))
             elif a.action=="list":
                 result={"status":"PASS","templates":templates.list_templates(),"default":templates.default_name()}
             elif a.action=="show":
@@ -286,6 +298,7 @@ def main(argv=None):
             if not name:
                 raise ValueError("请先学习或选择参考 Word 模板。")
             item=templates.get(name)
+            if "thesis_plan" in item:raise ValueError("完整论文组装模板仅支持新建论文；重排请选择正文模板。")
             result=reformat.apply(a.source,item["profile"],a.out,review=read_json(a.review) if a.review else None,page_layout=a.page_layout,section_index=a.section)
             result["template"]=name
         else:

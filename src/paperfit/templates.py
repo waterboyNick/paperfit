@@ -11,6 +11,7 @@ import unicodedata
 from . import style_extraction
 
 SCHEMA = "paperfit-template/1"
+PLAN_SCHEMA = "paperfit-thesis-template/1"
 
 def home():
     return Path(os.environ.get("PAPERFIT_HOME", str(Path.home() / ".paperfit"))).expanduser().resolve()
@@ -65,9 +66,16 @@ def get(name, root=None):
     if not path.is_file():
         raise ValueError("找不到模板：" + name_key(name))
     item = json.loads(path.read_text(encoding="utf-8"))
-    if item.get("schema") != SCHEMA or item.get("name") != name_key(name):
+    if item.get("schema") not in (SCHEMA, PLAN_SCHEMA) or item.get("name") != name_key(name):
         raise ValueError("模板数据不匹配或版本不支持。")
     style_extraction.prepare(item["profile"], page_mode="reference")
+    if item.get("schema") == PLAN_SCHEMA:
+        from . import thesis_plan
+        plan=thesis_plan.validate(item.get("thesis_plan"))
+        if plan["source_sha256"]!=item["profile"].get("source_sha256"):
+            raise ValueError("论文组装配置与正文模板来源不一致。")
+    elif "thesis_plan" in item:
+        raise ValueError("论文组装配置需要新版模板 schema。")
     return item
 
 def list_templates(root=None):

@@ -39,7 +39,7 @@ def strings(values, label, *, maximum=20):
 
 
 def validate(config, spec):
-    check(isinstance(config, dict) and set(config) <= {'cover','abstract','abstract_en','toc','body_header','acknowledgements'},
+    check(isinstance(config, dict) and set(config) <= {'cover','abstract','abstract_en','toc','body_header','acknowledgements','declarations','appendices'},
           'Invalid thesis configuration')
     cover = config.get('cover')
     check(isinstance(cover, dict) and set(cover) <= {'institution','label','fields'}, 'Invalid thesis cover')
@@ -66,6 +66,12 @@ def validate(config, spec):
         text(config['body_header'],'body header',120)
     if 'acknowledgements' in config:
         strings(config['acknowledgements'],'acknowledgements')
+    for key in ('declarations','appendices'):
+        if key in config:
+            items=config[key];check(isinstance(items,list) and 1<=len(items)<=5,'Invalid '+key)
+            for item in items:
+                check(isinstance(item,dict) and set(item)=={'title','paragraphs'},'Invalid '+key+' item')
+                text(item['title'],key+' title',120);strings(item['paragraphs'],key,maximum=30)
     check(config.get('abstract') or config.get('abstract_en') or config.get('toc',True),
           'Thesis requires at least one front-matter item')
     check(any(b.get('type')=='heading' for b in spec.get('blocks',[])), 'Thesis body requires native headings')
@@ -154,7 +160,7 @@ def package(path):
         return {n:z.read(n) for n in z.namelist()}
 
 
-def assemble(source, output, spec, equations):
+def assemble(source, output, spec, equations, plan=None, profile=None):
     """Add cover/front matter to generated body and verify original package parts."""
     source,output=Path(source),Path(output)
     check(source.resolve()!=output.resolve() and not output.exists(),'Use a new thesis output path')
@@ -163,49 +169,83 @@ def assemble(source, output, spec, equations):
     check(len(doc.sections)==1,'Thesis requires a generated single-section body')
     body=doc.element.body;original=list(body)[:-1]
     check(original and original[0].tag==qn('w:p') and ''.join(n.text or '' for n in original[0].iter(qn('w:t')))==spec['title'], 'Generated body title mismatch')
-    original=original[1:]
+    from . import thesis_plan
+    if plan is not None:thesis_plan.validate(plan)
+    check(plan is not None or not any(k in config for k in ('declarations','appendices')),'Declarations and appendices require a reviewed thesis plan')
+    def st(role,legacy):return thesis_plan.style_name(role) if plan is not None else legacy
+    if plan is None or not plan['body_title']:original=original[1:]
+    if plan is not None and spec.get('references'):
+        # The generator emits the bibliography heading immediately before its entries.
+        j=len(original)
+        while j and original[j-1].tag==qn('w:p') and sx.val(sx.child(original[j-1],'pPr'),'pStyle') in ('AWReference','AWLearnedReference'):j-=1
+        check(j>0 and len(original)-j==len(spec['references']),'Missing generated bibliography')
+        h=original[j-1];check(h is not None and ''.join(n.text or '' for n in h.iter(qn('w:t')))==word_engine.PROFILES[spec['profile']]['references'],'Unexpected bibliography heading')
+        from docx.text.paragraph import Paragraph
+        # Assigned after planned styles have been installed below.
+    else:h=None
+    make_styles(doc);cover=config['cover']
+    if plan is not None:
+        thesis_plan.install_styles(doc,plan)
+        if h is not None:
+            hp=Paragraph(h,doc._body);hp.style=st('reference_heading','Heading 1');hp.paragraph_format.page_break_before=plan['reference_new_page']
+        # Intentional heading role/page-break change only. All original content and object markup are retained.
     canonical=[etree.tostring(n,method='c14n') for n in original]
     for node in list(body)[:-1]:
         body.remove(node)
-    make_styles(doc);cover=config['cover']
     if cover.get('institution'):
-        doc.add_paragraph(cover['institution'],style='PF Cover Institution')
-    doc.add_paragraph(cover.get('label','毕业论文'),style='PF Cover Label')
-    doc.add_paragraph(spec['title'],style='PF Cover Title')
+        doc.add_paragraph(cover['institution'],style=st('cover_institution','PF Cover Institution'))
+    doc.add_paragraph(cover.get('label','毕业论文'),style=st('cover_label','PF Cover Label'))
+    doc.add_paragraph(spec['title'],style=st('cover_title','PF Cover Title'))
     for row in cover.get('fields',[]):
-        doc.add_paragraph(row['label']+'：'+row['value'],style='PF Cover Field')
+        doc.add_paragraph(row['label']+'：'+row['value'],style=st('cover_field','PF Cover Field'))
+    for item in config.get('declarations',[]):
+        p=doc.add_paragraph(item['title'],style=st('declaration_heading','PF Front Heading'));p.paragraph_format.page_break_before=True
+        for paragraph in item['paragraphs']:doc.add_paragraph(paragraph,style=st('declaration_body','PF Front Body'))
     doc.add_section(WD_SECTION.NEW_PAGE)
     first=True
     for key,title,separator,prefix in [('abstract','摘 要','；','关键词：'),('abstract_en','ABSTRACT','; ','Keywords: ')]:
         if key not in config:
             continue
-        p=doc.add_paragraph(title,style='PF Front Heading')
+        if plan is not None:title='摘要' if key=='abstract' else 'Abstract'
+        p=doc.add_paragraph(title,style=st(key+'_heading','PF Front Heading'))
         p.paragraph_format.page_break_before=not first;first=False
         for paragraph in config[key]['paragraphs']:
-            doc.add_paragraph(paragraph,style='PF Front Body')
+            doc.add_paragraph(paragraph,style=st(key+'_body','PF Front Body'))
         if config[key].get('keywords'):
-            doc.add_paragraph(prefix+separator.join(config[key]['keywords']),style='PF Front Keywords')
+            if plan is None:doc.add_paragraph(prefix+separator.join(config[key]['keywords']),style='PF Front Keywords')
+            else:
+                p=doc.add_paragraph(style=st('keywords' if key=='abstract' else 'keywords_en','PF Front Keywords'))
+                p.add_run('关键词：' if key=='abstract' else 'Key words: ').bold=True
+                p.add_run(separator.join(config[key]['keywords'])).bold=False
     headings=[(b.get('level',1),b['text']) for b in spec['blocks'] if b['type']=='heading' and b.get('level',1)<=3]
     if spec.get('references'):
         headings.append((1,word_engine.PROFILES[spec['profile']]['references']))
+    for item in config.get('appendices',[]):headings.append((1,item['title']))
     if config.get('acknowledgements'):
         headings.append((1,'致谢'))
     if config.get('toc',True):
-        p=doc.add_paragraph('目 录',style='PF Front Heading');p.paragraph_format.page_break_before=not first
+        p=doc.add_paragraph('目录' if plan is not None else '目 录',style=st('toc_heading','PF Front Heading'));p.paragraph_format.page_break_before=not first
         add_toc(doc,headings)
     doc.add_section(WD_SECTION.NEW_PAGE)
     start=len(body)-1
     for node in original:
         body.insert(len(body)-1,node)
+    for item in config.get('appendices',[]):
+        p=doc.add_paragraph(item['title'],style=st('appendix_heading','Heading 1'));p.paragraph_format.page_break_before=True
+        for paragraph in item['paragraphs']:doc.add_paragraph(paragraph,style=st('appendix_body','Normal'))
     if config.get('acknowledgements'):
         learned='AWLearnedUnnumberedHeading1' in doc.styles
-        p=doc.add_paragraph('致谢',style='AWLearnedUnnumberedHeading1' if learned else 'Heading 1')
+        p=doc.add_paragraph('致谢',style=st('ack_heading','AWLearnedUnnumberedHeading1' if learned else 'Heading 1'))
         p.paragraph_format.page_break_before=True
         for paragraph in config['acknowledgements']:
-            doc.add_paragraph(paragraph,style='AWLearnedBody' if learned else 'Normal')
+            doc.add_paragraph(paragraph,style=st('ack_body','AWLearnedBody' if learned else 'Normal'))
     doc.settings.odd_and_even_pages_header_footer=False
     for i,sec in enumerate(doc.sections):
         section_format(sec,i,config.get('body_header'))
+        if plan is not None:
+            thesis_plan.section_geometry(sec,plan['geometry'][('cover','front','body')[i]])
+            sec.header.paragraphs[0].style=st('header','PF Header Footer')
+            sec.footer.paragraphs[0].style=st('footer','PF Header Footer')
     with staging(output.parent) as td:
         raw=td/'raw.docx';doc.save(raw);after=package(raw)
         # Keep source metadata exactly; python-docx reserializes core properties.
@@ -231,9 +271,11 @@ def assemble(source, output, spec, equations):
         gate=crossref_gate.require_complete(staged)
         if equations:
             released_math.validate_docx(staged,equations)
+        plan_report=thesis_plan.audit(staged,plan,spec,profile) if plan is not None else None
+        check(plan_report is None or plan_report['status']=='PASS','Planned thesis checks failed: '+str(plan_report and plan_report['failed']))
         staged.replace(output)
     return {'status':'PASS','scope':'generic thesis front matter around preserved generated body',
-            'sections':['cover','front_roman','body_decimal'], 'body_xml_preserved':True,
+            'sections':['cover','front_roman','body_decimal'], 'body_xml_preserved':True,'reference_heading_restyled':h is not None,
             'unchanged_package_parts':len(preserved),'toc_entries':len(headings) if config.get('toc',True) else 0,
             'toc_state':'UPDATE_REQUIRED' if config.get('toc',True) else 'NOT_REQUESTED',
-            'institution_conformance':'NOT_VERIFIED','desktop_word':'NOT_RUN','cross_reference_audit':gate}
+            'plan_audit':plan_report,'institution_conformance':'NOT_VERIFIED','desktop_word':'NOT_RUN','cross_reference_audit':gate}

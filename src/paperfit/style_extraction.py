@@ -290,7 +290,7 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
         elif key in ('abstract','keywords'):
             p['jc']={'val':'both'};p['spacing']['after']='100' if key=='abstract' else '180'
         elif key=='equation':
-            p['jc']={'val':'left'};p['spacing']={**p['spacing'],'before':'40','after':'40'};p['textAlignment']={'val':'center'}
+            p['jc']={'val':'left'};p['spacing']={**p['spacing'],'before':'40','after':'40','line':'240','lineRule':'auto'};p['textAlignment']={'val':'center'}
             # Object preview/payload remains intact. Formula numbers must be upright body text.
             r['rFonts']=dict(fonts);r['sz']={'val':size};r['szCs']={'val':size};r['i']={'val':'0'};r['b']={'val':'0'}
         elif key in ('caption','figure','cell'):
@@ -298,7 +298,7 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
             if key=='cell':r['sz']={'val':'21'};r['szCs']={'val':'21'};p['spacing']={'before':'0','after':'0','line':'264','lineRule':'auto'}
             if key=='caption' and page_mode=='manuscript':
                 p['spacing']['before']=str(min(int(p['spacing']['before']),100));p['spacing']['after']=str(min(int(p['spacing']['after']),80))
-            if key=='figure':p['keepNext']={'val':'1'};p['spacing']['before']='100';p['spacing']['after']='0'
+            if key=='figure':p['keepNext']={'val':'1'};p['spacing'].update(before='100',after='0',line='240',lineRule='auto')
         elif key=='reference':p['jc']={'val':'left'};p['ind']={'left':'425','hanging':'425','firstLineChars':'0'}
         elif key=='note':r['sz']={'val':'21'};r['szCs']={'val':'21'}
         # In reference mode, recover observed typography and paragraph layout instead
@@ -324,7 +324,7 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
     if page_mode=='manuscript':notes.append('Manuscript page mode: first-level heading spacing capped at 10 pt before and 5 pt after, with 1.25x leading; caption spacing capped at 5/4 pt.')
     if not grid:notes.append('Document grid alignment disabled for predictable cross-platform line spacing.')
     if not chapter_breaks:notes.append('Forced chapter starts disabled; headings remain attached to next paragraph.')
-    notes.append('Formula numbers use upright body font and regenerated center/right tabs. Embedded data and previews are unchanged.')
+    notes.append('Display equations and figures use automatic line height to avoid fixed-spacing clipping; ordinary body leading is unchanged. Formula numbers use upright body font and regenerated center/right tabs. Embedded data and previews are unchanged.')
     if page_mode=='reference' and not profile.get('numbering'):
         notes.append('No supported native heading list observed; printed heading prefixes are preserved.')
     else:
