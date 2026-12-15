@@ -42,11 +42,13 @@ def validate(config, spec):
     check(isinstance(config, dict) and set(config) <= {'cover','abstract','abstract_en','toc','body_header','acknowledgements','declarations','appendices'},
           'Invalid thesis configuration')
     cover = config.get('cover')
-    check(isinstance(cover, dict) and set(cover) <= {'institution','label','fields','date'}, 'Invalid thesis cover')
+    check(isinstance(cover, dict) and set(cover) <= {'institution','label','fields','date','images'}, 'Invalid thesis cover')
     text(spec.get('title'), 'title', 240)
     for key in ('institution', 'label', 'date'):
         if key in cover:
             text(cover[key], key, 120)
+    images=cover.get('images',{})
+    check(isinstance(images,dict) and len(images)<=4 and all(isinstance(k,str) and isinstance(v,str) and v for k,v in images.items()),'Invalid cover image input')
     fields = cover.get('fields', [])
     check(isinstance(fields,list) and len(fields)<=10, 'Invalid cover fields')
     for row in fields:
@@ -162,7 +164,7 @@ def package(path):
         return {n:z.read(n) for n in z.namelist()}
 
 
-def assemble(source, output, spec, equations, plan=None, profile=None):
+def assemble(source, output, spec, equations, plan=None, profile=None, source_base=None):
     """Add cover/front matter to generated body and verify original package parts."""
     source,output=Path(source),Path(output)
     check(source.resolve()!=output.resolve() and not output.exists(),'Use a new thesis output path')
@@ -180,6 +182,8 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
         for field,role in [('title',key+'_title'),('metadata',key+'_meta')]:
             if field in config.get(key,{}):
                 check(v2 and role in plan['structure'].get('abstract_metadata_styles',{}),'Abstract metadata requires reviewed role '+role)
+    reviewed_cover=v2 and 'cover_layout' in plan['structure']
+    check(reviewed_cover or not config['cover'].get('images'),'Cover images require a reviewed cover layout')
     scheme=plan['structure']['heading_numbering'] if v2 else 'printed'
     check(plan is not None or not any(k in config for k in ('declarations','appendices')),'Declarations and appendices require a reviewed thesis plan')
     def st(role,legacy):return thesis_plan.style_name(role) if plan is not None else legacy
@@ -203,16 +207,25 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
     canonical=[etree.tostring(n,method='c14n') for n in original]
     for node in list(body)[:-1]:
         body.remove(node)
-    if cover.get('institution'):
-        doc.add_paragraph(cover['institution'],style=st('cover_institution','PF Cover Institution'))
-    doc.add_paragraph(cover.get('label','毕业论文'),style=st('cover_label','PF Cover Label'))
-    doc.add_paragraph(spec['title'],style=st('cover_title','PF Cover Title'))
-    if v2 and plan['structure']['cover_table']:
-        if cover.get('fields'):ts.create_cover_table(doc,plan,cover['fields'])
+    cover_asset_hashes={}
+    if reviewed_cover:
+        from . import cover_layout
+        cover_asset_hashes=cover_layout.make(doc,plan,spec,source_base)
+        # New cover drawing IDs must not collide with temporarily detached body drawings.
+        original_ids=[int(x.get('id')) for node in original for x in node.iter(qn('wp:docPr'))]
+        for i, drawing in enumerate(body.xpath('.//wp:docPr'), max(original_ids,default=0)+1):
+            drawing.set('id',str(i))
     else:
-        for row in cover.get('fields',[]):
-            doc.add_paragraph(row['label']+'：'+row['value'],style=st('cover_field','PF Cover Field'))
-    if 'date' in cover:doc.add_paragraph(cover['date'],style=st('cover_field','PF Cover Field'))
+        if cover.get('institution'):
+            doc.add_paragraph(cover['institution'],style=st('cover_institution','PF Cover Institution'))
+        doc.add_paragraph(cover.get('label','毕业论文'),style=st('cover_label','PF Cover Label'))
+        doc.add_paragraph(spec['title'],style=st('cover_title','PF Cover Title'))
+        if v2 and plan['structure']['cover_table']:
+            if cover.get('fields'):ts.create_cover_table(doc,plan,cover['fields'])
+        else:
+            for row in cover.get('fields',[]):
+                doc.add_paragraph(row['label']+'：'+row['value'],style=st('cover_field','PF Cover Field'))
+        if 'date' in cover:doc.add_paragraph(cover['date'],style=st('cover_field','PF Cover Field'))
     if v2 and config.get('declarations'):doc.add_section(WD_SECTION.NEW_PAGE)
     for index,item in enumerate(config.get('declarations',[])):
         p=doc.add_paragraph(item['title'],style=st('declaration_heading','PF Front Heading'));p.paragraph_format.page_break_before=(not v2 or index>0)
@@ -315,12 +328,15 @@ def assemble(source, output, spec, equations, plan=None, profile=None):
             return {n.get('Id'):(n.get('Type'),n.get('Target'),n.get('TargetMode'))
                     for n in sx.xml(pack['word/_rels/document.xml.rels'])
                     if not n.get('Type','').endswith(('/header','/footer'))}
-        check(rels(before)==rels(after),'Thesis assembly changed original non-story relationships')
+        old_rels,new_rels=rels(before),rels(after)
+        check(all(new_rels.get(k)==v for k,v in old_rels.items()),'Thesis assembly changed original non-story relationships')
+        additions=[v for k,v in new_rels.items() if k not in old_rels]
+        check((not additions) or (reviewed_cover and len(additions)<=len(cover_asset_hashes) and all(v[0].endswith('/image') and not v[2] for v in additions)),'Unexpected added non-story relationship')
         check(len(Document(staged).sections)==len(zone_names),'Invalid thesis sections')
         gate=crossref_gate.require_complete(staged)
         if equations:
             released_math.validate_docx(staged,equations)
-        plan_report=thesis_plan.audit(staged,plan,spec,profile) if plan is not None else None
+        plan_report=thesis_plan.audit(staged,plan,spec,profile,cover_asset_hashes=cover_asset_hashes) if plan is not None else None
         check(plan_report is None or plan_report['status']=='PASS','Planned thesis checks failed: '+str(plan_report and plan_report['failed']))
         staged.replace(output)
     return {'status':'PASS','scope':'generic thesis front matter around preserved generated body',

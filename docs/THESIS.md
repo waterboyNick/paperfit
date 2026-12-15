@@ -114,3 +114,50 @@ plan/2 相对于 plan/1 增加以下结构（示例参数仅用于演示；实�
 - 建议使用明确的模板名称构建，不切换已有默认。旧 dev11 无法认识新 plan 模板；正式维护器当前默认模板的合成报告探针也不支持必须 thesis 的 plan 默认模板。Windows 回退验收前仅在隔离测试区学习新 plan；若必须回退且新版模板已写入真实库，维护器应安全阻塞，不能删除或改写用户模板来强行回退。
 
 所有校规、视觉、Word 域刷新及桌面编辑仍需分层验收。见 [Windows 验收流程](WINDOWS_ACCEPTANCE_DEV13.md)。
+
+## dev14：封面块映射与实际 Word 验收
+
+`paperfit-thesis-plan/2` 可选 `structure.cover_layout`。使用
+`template thesis-plan-inspect` 的 `cover_block_inventory` 核对真实封面页，
+尤其是校名/校徽图片、题目、全部字段、日期、空白间距与非正文批注。
+在含多套表单的源节，人工选择实际论文封面连续块范围；其他表单单独说明，
+不能声称全部迁移。以下为独立合成示例：
+
+```json
+{
+  "source_range": [0, 6],
+  "field_labels": ["学院", "专业", "姓名", "学号", "年级", "导师"],
+  "slots": [
+    {"kind":"image","blocks":[0],"key":"logo","width_pt":100,"height_pt":50},
+    {"kind":"label","blocks":[1]},
+    {"kind":"gap","blocks":[2],"height_pt":20},
+    {"kind":"title","blocks":[3]},
+    {"kind":"fields","blocks":[4]},
+    {"kind":"date","blocks":[5]},
+    {"kind":"omit","blocks":[6],"reason":"section boundary recreated"}
+  ]
+}
+```
+
+范围内每个块必须按顺序映射一次。fields 必须与原表首列或字段段落的标签
+逐项一致；文本、空白、单张图片及明确原因的省略分别标注。gap 的行高采用
+人工核对值，未自动学习整页垂直几何。图片不会从原稿自动导入模板；
+用户明确授权且单独提供 PNG/JPEG 文件后，稿件
+`thesis.cover.images` 显式填入相对于稿件的路径，如
+`{"logo":"assets/logo.png"}`。不复制签名、私人文稿内容或未经授权图形。
+缺字段、缺图片或顺序不符即拒绝生成。构建检查实际图形尺寸、数据摘要、
+完整块序列与原始正文关系。
+
+将低于字号的精确行高转换为最小行高，变化列在
+`plan_audit.line_spacing_adjustments`；实际 DOCX 的
+`audit.layout_risk_audit` 会拒绝简单的字号/精确行高冲突。
+该检查覆盖主文档中的直接文字 run，不能证明实际分页或视觉质量。
+Word 更新与桌面验收：用户自行退出所有 Word 后，在固定 launcher 后追加
+`word-probe --workspace WORKSPACE --confirm-idle`，实际新建、保存、关闭、重开。
+先用户交互式会话测试，再 Harness 测试；仅交互式通过时进一步诊断 Harness
+进程会话/权限隔离，不归因于 Word 安装损坏。probe 通过后执行
+`word-finalize INPUT.docx --out NEW.docx --confirm-idle`，对纯文字及静态图形、
+受限安全域的 DOCX 副本更新域及目录页码、保存重开并验证内容。
+仅实测成功可认定 Word 自动化通过；视觉检查与插入新标题后更新目录、
+另存重开仍须独立验收。错误保留 phase、HRESULT、消息，不改系统设置，
+不终止 Word 进程。源码仓库有更完整的 WORD_DESKTOP_DEV14.md。

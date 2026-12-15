@@ -38,3 +38,8 @@ Treat the current user installation as protected. Preflight is a real selected-i
 ## dev13 reviewed structure plans
 
 Preserve plan/1 behavior; validate plan/2 independently. Review actual source zones, page policy, typed style and structural choices. Use the restricted fresh native numbering schemes, semantic unnumbered manuscript headings, explicit independent next-page zones and bounded two-column field table. No source images, official signatures, private text, or arbitrary source numbering IDs are imported. Check the actual emitted numbering, table, page-field policies and role counts. Keep the managed file set and launcher unchanged; only generated Skill guidance is extended. No default switch during candidate acceptance; older engines may safely block a rollback when a newer plan is in the real library. See docs/THESIS.md and docs/WINDOWS_ACCEPTANCE_DEV13.md.
+
+## dev14 cover and Word acceptance
+- Reviewed cover layout must cover every selected block; require all reviewed labels and explicit local image paths. Never import source image bytes or private source text into a template or repository. Reuse of confirmed school graphics requires user consent and stays in local/private artifacts only.
+- Exact line spacing smaller than text font is a layout blocker. Report minimum-line correction explicitly.
+- Word automation is opt-in (`word-probe`, `word-finalize`, `--confirm-idle`); never attach to existing Word, terminate Word, change system settings, or claim native visual/edit acceptance on another renderer. See docs/WORD_DESKTOP_DEV14.md.

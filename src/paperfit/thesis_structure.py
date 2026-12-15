@@ -27,7 +27,7 @@ def width(g):
 
 def validate(structure, geometry):
     from .thesis_plan import format_role
-    check(isinstance(structure, dict) and {'page_numbers','abstract_modes','heading_numbering','cover_table'} <= set(structure) <= {'page_numbers','abstract_modes','heading_numbering','cover_table','abstract_metadata_styles'}, 'Invalid reviewed structure')
+    check(isinstance(structure, dict) and {'page_numbers','abstract_modes','heading_numbering','cover_table'} <= set(structure) <= {'page_numbers','abstract_modes','heading_numbering','cover_table','abstract_metadata_styles','cover_layout'}, 'Invalid reviewed structure')
     pages = structure['page_numbers']
     check(isinstance(pages, dict) and set(pages) == set(ZONES), 'Specify page policy for all six zones')
     for zone, policy in pages.items():
@@ -48,6 +48,9 @@ def validate(structure, geometry):
         fs.validate_geometry(table['geometry'], width(geometry['cover']))
         check(table['value_rule'] in ('none','bottom_line'), 'Unsupported value-cell line')
         format_role(table['label_style']); format_role(table['value_style'])
+    if 'cover_layout' in structure:
+        from . import cover_layout
+        cover_layout.validate(structure['cover_layout'],geometry['cover'],table)
     return structure
 
 

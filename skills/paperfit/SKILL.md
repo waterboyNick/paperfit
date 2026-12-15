@@ -54,3 +54,7 @@ Ordinary document tasks never install or upgrade a working PaperFit environment.
 - 对完整论文参考先运行 `template thesis-plan-inspect REFERENCE.docx`，核对原件结构（节几何、源页码、表格、原生编号）与 `roles-inspect` 文字样本；先 `roles-learn` 保存正文，再按 docs/THESIS.md 构造 `paperfit-thesis-plan/2` 审阅文件，运行 `template thesis-plan REFERENCE.docx --base BODY --name NEW --review REVIEW.json`。只在真实核对后 APPROVED；实际样本、书面规则与兜底分别标记。新模板单独保存，默认不切换。
 - 选择真实需要的独立分区、页码续排或重启、独立/行内摘要、标题/作者专业等新稿信息、简单双列填写线表格，以及明确的原生编号方案；原生编号使用不含编号前缀的正文标题，不能将原有静态编号无声删除。目录仍为1–3级，初始缓存不含虚构页码，用户在 Word 中更新整个目录。
 - 结构计划通过不等于校规认证。原件校徽、复杂封面、正式声明文字、签名、脚注、网格等未迁移内容单独告知；新稿须用用户提供的文字和资产。不得在字体、分页或桌面未核验时声称视觉通过。
+
+## dev14 封面与真实 Word 验收
+- 学习完整封面时核对 `cover_block_inventory`，按 docs/THESIS.md 的 `cover_layout` 映射源块、全部字段、空白间距、图形和明确省略项。用户明确授权的单独本地图片用 `thesis.cover.images` 指定路径，禁止自动复制原稿图片、签名、私人内容。构建和审计必须通过，仍需真实 Word 视觉核对。
+- 取得用户确认 Word 已退出后，用固定 launcher 先执行 `word-probe --workspace WORKSPACE --confirm-idle`，再对纯文字/静态图片 DOCX 执行 `word-finalize INPUT.docx --out NEW.docx --confirm-idle`。失败保留具体阶段、HRESULT、消息，与用户交互式会话结果对照；不修改系统，不终止用户 Word，不将 LibreOffice 预览视作 Word 验收。Word 视觉、编辑插入另行确认。

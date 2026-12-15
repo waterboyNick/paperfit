@@ -35,6 +35,11 @@ def format_role(entry):
     p,r=item['p'],item['r'];r['szCs']=dict(r['sz']);r.setdefault('i',{'val':'0'});r.setdefault('iCs',{'val':'0'});r['color']={'val':'000000'}
     r['lang']={'val':'en-US','eastAsia':'zh-CN'}
     p['widowControl']={'val':'1'};p['snapToGrid']={'val':'0'}
+    # An exact line smaller than the font height clips glyphs in desktop Word.
+    # Keep the reviewed minimum but allow Word to expand; disclose the change.
+    spacing=p.get("spacing",{});size=int(r["sz"]["val"])*10
+    if spacing.get("lineRule")=="exact" and int(spacing["line"])<size:
+        spacing["lineRule"]="atLeast"
     return p,r
 
 
@@ -86,6 +91,9 @@ def learn(reference,base,name,review,root=None):
     plan={'schema':review['schema'],'source_sha256':sha,'styles':review['styles'],'geometry':geos,'body_title':review['body_title'],'reference_new_page':review['reference_new_page']}
     if v2:plan['structure']=deepcopy(review['structure'])
     validate(plan)
+    if v2 and 'cover_layout' in plan['structure']:
+        from . import cover_layout
+        cover_layout.validate_source(plan['structure']['cover_layout'],sections[indices['cover']-1][1],plan['structure']['cover_table'])
     check(sx.digest(Path(reference).read_bytes())==sha,'Reference changed during review')
     item.update(schema=templates.PLAN_SCHEMA,name=templates.name_key(name),thesis_plan=plan,reference_scope='reviewed body roles and thesis composition plan; no imported source assets')
     if v2:item['status']='REVIEWED_PLAN_VISUAL_REQUIRED'
@@ -127,7 +135,7 @@ def section_geometry(section,g):
     if 'docGrid' in g:se.append(sx.elt('docGrid',g['docGrid']))
 
 
-def audit(path,plan,spec=None,profile=None):
+def audit(path,plan,spec=None,profile=None,cover_asset_hashes=None):
     """Check declared plan properties in actual output. No visual certification."""
     validate(plan);ref=sx.Reference(path);checks=[];seen=set();issues=[]
     def record(label,ok):
@@ -198,6 +206,9 @@ def audit(path,plan,spec=None,profile=None):
             from docx import Document
             cover_table=plan['structure']['cover_table'];fields=config['cover'].get('fields',[])
             expected['cover_field']+=int(bool(config['cover'].get('date')))
+            if 'cover_layout' in plan['structure']:
+                from . import cover_layout
+                record('cover_layout_sequence',cover_layout.audit(ref,sections[0][1],plan['structure']['cover_layout'],cover_table,spec,cover_asset_hashes))
             if cover_table:
                 expected.update(cover_field_label=len(fields),cover_field_value=len(fields))
                 expected['cover_field']-=len(fields)
@@ -239,9 +250,13 @@ def audit(path,plan,spec=None,profile=None):
         for i in range(1,5):record(f'body_heading{i}.count',body_counts[f'heading{i}']==sum(b['type']=='heading' and b.get('level',1)==i for b in spec['blocks']))
         record('body_title.count',body_counts['title']==int(plan['body_title']))
         record('body_reference.count',body_counts['reference']==len(spec.get('references',[]))+sum(b['type']=='paragraph' and b.get('style')=='reference' for b in spec['blocks']))
-    return {'status':'PASS' if not issues else 'FAIL','checks':len(checks),'failed':issues,'roles_used':sorted(seen),
+    from . import visual_preflight
+    risks=visual_preflight.check_document(path)
+    record('fixed_line_font_compatibility',not risks['issues'])
+    return {'status':'PASS' if not issues else 'FAIL','layout_risk_audit':risks,'checks':len(checks),'failed':issues,'roles_used':sorted(seen),
             'default_properties':{role:[k for k,v in entry['evidence'].items() if v=='default'] for role,entry in all_styles.items() if role in seen and 'default' in entry['evidence'].values()},
             'body_paragraphs_checked':body_checked,'scope':'declared planned role typography, body typography and section geometry; visual/desktop separate',
+            'line_spacing_adjustments':{role:{'requested_exact_pt':entry['values']['line_spacing']['value'],'effective':'at_least_pt'} for role,entry in all_styles.items() if entry['values']['line_spacing']['mode']=='exact_pt' and entry['values']['line_spacing']['value']<entry['values']['font_pt']},
             'grid_alignment':'DISABLED','desktop_word':'NOT_RUN'}
 
 def word_references(spec):
@@ -258,6 +273,7 @@ def apply_inline_label(run, entry):
 
 def inspect(reference):
     """Read-only structure inventory; suggestions never imply approval."""
+    from . import cover_layout
     ref,sha=rl.reference(reference);result=[]
     for index,(se,blocks) in enumerate(ref.section_blocks(),1):
         pn=sx.child(se,'pgNumType');pictures=sum(len(b.xpath('.//w:drawing|.//w:pict',namespaces=sx.NS)) for b in blocks)
@@ -274,7 +290,7 @@ def inspect(reference):
         except ValueError:geo=None;geometry_status='REVIEW_REQUIRED'
         result.append({'section':index,'geometry':geo,'geometry_status':geometry_status,
                        'source_page_number':sx.attr(pn,{'fmt','start'}) if pn is not None else None,
-                       'section_start':sx.val(se,'type','nextPage'),'pictures':pictures,'tables':tables,
+                       'section_start':sx.val(se,'type','nextPage'),'pictures':pictures,'tables':tables,'cover_block_inventory':cover_layout.inventory(blocks),
                        'native_heading_samples':[heading_evidence(ref,b,j) for j,b in enumerate(blocks) if b.tag==sx.q('p') and ref.num_info(b)[0] and ref.heading_level(b)]})
     check(sx.digest(Path(reference).read_bytes())==sha,'Reference changed during inspection')
     return {'schema':SCHEMA_V2,'source_sha256':sha,'review_status':'REVIEW_REQUIRED','sections_inventory':result,

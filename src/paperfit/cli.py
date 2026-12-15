@@ -81,7 +81,7 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
         thesis_report = None
         if "thesis" in spec:
             assembled = Path(td) / "thesis.docx"
-            thesis_report = thesis.assemble(staged, assembled, spec, report["equations"], plan=learned.get("thesis_plan") if learned else None, profile=learned["profile"] if learned else None)
+            thesis_report = thesis.assemble(staged, assembled, spec, report["equations"], plan=learned.get("thesis_plan") if learned else None, profile=learned["profile"] if learned else None, source_base=source.parent)
             gate = thesis_report["cross_reference_audit"]
             staged = assembled
             if learned and "thesis_layout" in learned:
@@ -126,8 +126,10 @@ def audit_document(path):
     ole = doc.xpath('//*[local-name()="OLEObject"]')
     omml = doc.xpath('//*[local-name()="oMath"]')
     crossrefs = crossref_gate.audit(path)
+    from . import visual_preflight
+    layout_risks=visual_preflight.check_document(path)
     return {
-        "status": crossrefs["status"], "scope": "main-story explicit global cross-references and inventory only",
+        "status": "BLOCKED" if layout_risks["issues"] else crossrefs["status"], "layout_risk_audit":layout_risks, "scope": "main-story explicit global cross-references and inventory only",
         "ole_objects": len(ole), "mathtype_prog_id": sum(x.get("ProgID") == "Equation.DSMT4" for x in ole),
         "omml": len(omml), "cross_reference_audit": crossrefs,
         "template_conformance": "NOT_CHECKED", "desktop_word": "NOT_RUN",
@@ -232,6 +234,13 @@ def parser():
     r.add_argument("--review",type=Path)
     r.add_argument("--page-layout",action="store_true")
     r.add_argument("--section",type=int)
+    w=sub.add_parser("word-probe")
+    w.add_argument("--workspace",required=True,type=Path)
+    w.add_argument("--confirm-idle",action="store_true")
+    w=sub.add_parser("word-finalize")
+    w.add_argument("source",type=Path)
+    w.add_argument("--out",required=True,type=Path)
+    w.add_argument("--confirm-idle",action="store_true")
     a=sub.add_parser("audit")
     a.add_argument("source",type=Path)
     return p
@@ -292,6 +301,9 @@ def main(argv=None):
                 result={"status":"PASS","default":templates.set_default(a.name)}
         elif a.cmd=="build":
             result=build_document(a.source,a.out,template=a.template,builtin=a.builtin,metadata=a.metadata,csl=a.csl,citation_style=a.citation_style)
+        elif a.cmd in ("word-probe","word-finalize"):
+            from . import word_desktop
+            result=word_desktop.run("probe",workspace=a.workspace,confirm_idle=a.confirm_idle) if a.cmd=="word-probe" else word_desktop.run("finalize",source=a.source,out=a.out,confirm_idle=a.confirm_idle)
         elif a.cmd=="math":
             result=math_document(a.source,a.out)
         elif a.cmd=="inspect":
