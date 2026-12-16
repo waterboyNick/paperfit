@@ -101,17 +101,32 @@ try {
 } finally {
     try { Write-WordEvent 'cleanup' $result } catch { $result.telemetry_error = $_.Exception.Message }
     $errors = @()
+    $steps = @()
     if ($null -ne $doc) {
-        try { $doc.Close(0) } catch { $errors += $_.Exception.Message }
+        try {
+            $doc.Close(0)
+            $steps += 'document-close'
+        } catch { $errors += @{step='document-close';message=$_.Exception.Message} }
     }
     if ($owned) {
-        try { if ($null -ne $security) { $app.AutomationSecurity = $security } }
-        catch { $errors += $_.Exception.Message }
+        try {
+            if ($null -ne $security) {
+                $app.AutomationSecurity = $security
+                $steps += 'restore-security'
+            }
+        } catch { $errors += @{step='restore-security';message=$_.Exception.Message} }
+        $cleanupStep = 'count-documents'
         try {
             $remaining = $app.Documents.Count
-            if ($remaining -eq 0) { $app.Quit(0) }
-            else { $errors += "Open documents: $remaining. Word was left running." }
-        } catch { $errors += $_.Exception.Message }
+            if ($remaining -eq 0) {
+                $cleanupStep = 'application-quit'
+                $noSave = 0
+                $app.Quit([ref]$noSave)
+                $steps += 'application-quit'
+            } else {
+                $errors += @{step=$cleanupStep;message="Open documents: $remaining. Word was left running."}
+            }
+        } catch { $errors += @{step=$cleanupStep;message=$_.Exception.Message} }
     }
     if ($errors.Count -gt 0) {
         if ($result.status -eq 'PASS') {
@@ -119,6 +134,7 @@ try {
         }
         $result.cleanup_errors = $errors
     }
+    $result.cleanup_steps = $steps
 }
 $result.host_context = $context
 $result | ConvertTo-Json -Depth 4 -Compress

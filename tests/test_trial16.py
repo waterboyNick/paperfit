@@ -52,3 +52,12 @@ class Standalone(unittest.TestCase):
                 probe.trial(Path(root),state)
             self.assertEqual(state['temp_step'],'create')
             w.assert_not_called()
+
+    def test_cleanup_contract_for_both_workers(self):
+        from paperfit import word_desktop
+        for script in (probe.SCRIPT, word_desktop.SCRIPT):
+            self.assertNotIn('$app.Quit(0)',script)
+            self.assertIn('$app.Quit([ref]$noSave)',script)
+            self.assertLess(script.index('if ($remaining -eq 0)'),script.index('$app.Quit('))
+            for step in ('document-close','restore-security','count-documents','application-quit'):
+                self.assertIn(step,script)
