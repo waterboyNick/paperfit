@@ -12,69 +12,81 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-from tempfile import TemporaryDirectory
+import time
+import uuid
+from .word_watch import inventory
 
 from . import style_extraction as sx
 
 # Keep the script in the package to support offline installs. No execution-policy
 # override; a policy block is reported to the caller.
 SCRIPT = r'''
-param([string]$Mode,[string]$Docx)
+$Mode = $env:PF_WORD_MODE
+$Docx = $env:PF_WORD_DOCX
+$context = @{session_id=[System.Diagnostics.Process]::GetCurrentProcess().SessionId;user_interactive=[Environment]::UserInteractive;worker_64bit=[Environment]::Is64BitProcess;apartment=[System.Threading.Thread]::CurrentThread.GetApartmentState().ToString();temp=$env:TEMP}
+function Write-WordEvent([string]$Step, $Primary=$null) {
+    $script:phase = $Step
+    $line = @{phase=$Step;host_context=$context;primary=$Primary} | ConvertTo-Json -Depth 5 -Compress
+    [IO.File]::AppendAllText($env:PF_WORD_EVENTS, $line + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$phase = 'idle-check'
+Write-WordEvent 'idle-check'
 $app = $null; $doc = $null; $security = $null; $result = $null; $owned = $false
 try {
     if (Get-Process -Name WINWORD -ErrorAction SilentlyContinue) {
         throw 'Word is already running. Close it yourself before this opt-in automation.'
     }
-    $phase = 'activate'
+    Write-WordEvent 'activate'
     $app = New-Object -ComObject Word.Application
     if ($app.Documents.Count -ne 0) { throw 'Unexpected open document; refusing to automate.' }
     $owned = $true
-    $phase = 'configure-instance'
+    Write-WordEvent 'configure-instance'
     $security = $app.AutomationSecurity
     $app.AutomationSecurity = 3
     $app.DisplayAlerts = 0
     $version = [string]$app.Version
     if ($Mode -eq 'probe') {
-        $phase = 'new-document'
+        Write-WordEvent 'new-document'
         $doc = $app.Documents.Add()
         $doc.Content.Text = 'PaperFit Word desktop probe'
-        $phase = 'save'
+        Write-WordEvent 'save'
         $doc.SaveAs2($Docx, 12)
+        Write-WordEvent 'close'
         $doc.Close(0); $doc = $null
-        $phase = 'reopen'
+        Write-WordEvent 'reopen'
         $doc = $app.Documents.Open($Docx, $false, $true, $false)
         if (!$doc.Content.Text.Contains('PaperFit Word desktop probe')) { throw 'Probe text roundtrip mismatch' }
         $pageCount = $doc.ComputeStatistics(2)
         $tocCount = 0
     } else {
-        $phase = 'open'
+        Write-WordEvent 'open'
         $doc = $app.Documents.Open($Docx, $false, $false, $false)
-        $phase = 'fields'
+        Write-WordEvent 'fields'
         foreach ($story in $doc.StoryRanges) {
             $range = $story
             $iterations = 0
             while ($null -ne $range) {
-                if (++$iterations -gt 1000) { throw 'Story range bound exceeded' }
+                $iterations += 1
+                if ($iterations -gt 1000) { throw 'Story range bound exceeded' }
                 $failed = $range.Fields.Update()
                 if ($failed -ne 0) { throw "Fields.Update returned $failed" }
                 $range = $range.NextStoryRange
             }
         }
-        $phase = 'toc'
+        Write-WordEvent 'toc'
         $doc.Repaginate()
         foreach ($toc in $doc.TablesOfContents) { $toc.Update() }
         $doc.Repaginate()
         foreach ($toc in $doc.TablesOfContents) { $toc.UpdatePageNumbers() }
         $tocCount = $doc.TablesOfContents.Count
         $pageCount = $doc.ComputeStatistics(2)
-        $phase = 'save'
+        Write-WordEvent 'save'
         $doc.Save()
+        Write-WordEvent 'close'
         $doc.Close(0); $doc = $null
-        $phase = 'reopen'
+        Write-WordEvent 'reopen'
         $doc = $app.Documents.Open($Docx, $false, $true, $false)
         if ($doc.TablesOfContents.Count -ne $tocCount) { throw 'TOC count changed after reopen' }
         foreach ($toc in $doc.TablesOfContents) {
@@ -87,18 +99,28 @@ try {
 } catch {
     $result = @{status='BLOCKED';phase=$phase;code='WORD_COM_FAILED';hresult=('0x{0:X8}' -f $_.Exception.HResult);message=$_.Exception.Message}
 } finally {
-    try {
-        if ($null -ne $doc) { $doc.Close(0) }
-        if ($null -ne $app -and $owned) {
-            if ($null -ne $security) { $app.AutomationSecurity = $security }
-            if ($app.Documents.Count -eq 0) { $app.Quit(0) }
-            else { throw 'Other documents are open; Word was left running' }
+    try { Write-WordEvent 'cleanup' $result } catch { $result.telemetry_error = $_.Exception.Message }
+    $errors = @()
+    if ($null -ne $doc) {
+        try { $doc.Close(0) } catch { $errors += $_.Exception.Message }
+    }
+    if ($owned) {
+        try { if ($null -ne $security) { $app.AutomationSecurity = $security } }
+        catch { $errors += $_.Exception.Message }
+        try {
+            $remaining = $app.Documents.Count
+            if ($remaining -eq 0) { $app.Quit(0) }
+            else { $errors += "Open documents: $remaining. Word was left running." }
+        } catch { $errors += $_.Exception.Message }
+    }
+    if ($errors.Count -gt 0) {
+        if ($result.status -eq 'PASS') {
+            $result = @{status='BLOCKED';phase='cleanup';code='WORD_CLEANUP_FAILED';operation=$result}
         }
-    } catch {
-        $result = @{status='BLOCKED';phase='cleanup';code='WORD_CLEANUP_FAILED';message=$_.Exception.Message}
+        $result.cleanup_errors = $errors
     }
 }
-$result.host_context = @{session_id=[System.Diagnostics.Process]::GetCurrentProcess().SessionId;user_interactive=[Environment]::UserInteractive;worker_64bit=[Environment]::Is64BitProcess;apartment=[System.Threading.Thread]::CurrentThread.GetApartmentState().ToString()}
+$result.host_context = $context
 $result | ConvertTo-Json -Depth 4 -Compress
 '''
 
@@ -172,23 +194,124 @@ def gate(path):
     return pkg
 
 
-def _invoke(mode, docx, folder, timeout):
-    exe=shutil.which('powershell.exe')
-    if not exe:return blocked('POWERSHELL_MISSING','host')
-    script=folder/'word-probe.ps1'
-    script.write_text(SCRIPT,encoding='utf-8-sig')
+def _worker_env(mode, docx, events):
+    # Do not trust the launcher-overridden TEMP or modify the caller.
+    env = os.environ.copy()
+    local = env.get('LOCALAPPDATA')
+    if not local or not Path(local).is_absolute():
+        raise OSError('LOCALAPPDATA unavailable')
+    temp = Path(local) / 'Temp'
+    if not temp.is_dir():
+        raise OSError('User Temp directory unavailable')
+    marker = temp / ('pf-' + uuid.uuid4().hex + '.tmp')
+    renamed = marker.with_suffix('.check')
+    with marker.open('xb') as stream:
+        stream.write(b'PaperFit')
     try:
-        run=subprocess.run([exe,'-NoLogo','-NoProfile','-NonInteractive','-STA','-File',str(script),'-Mode',mode,'-Docx',str(docx)],
-                           capture_output=True,encoding='utf-8',errors='replace',timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return blocked('WORD_TIMEOUT','worker',message='Word worker timed out; no Word process was killed. Check whether Word remains open.')
-    try:
-        result=json.loads(run.stdout.strip().splitlines()[-1])
-        if not isinstance(result,dict) or result.get('status') not in ('PASS','BLOCKED'):raise ValueError()
-    except (ValueError,IndexError):
-        return blocked('WORD_WORKER_FAILED','worker',returncode=run.returncode,message=(run.stderr or run.stdout)[-2000:])
-    if run.returncode and result['status']=='PASS':return blocked('WORD_WORKER_FAILED','worker',returncode=run.returncode)
+        if marker.read_bytes() != b'PaperFit':
+            raise OSError('Temp readback mismatch')
+        marker.rename(renamed)
+        marker = renamed
+    finally:
+        marker.unlink()
+    env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
+               PF_WORD_MODE=mode, PF_WORD_DOCX=str(docx), PF_WORD_EVENTS=str(events))
+    return env
+
+
+def _watch(proc, events, timeout, mode, clock=time.monotonic, sleep=time.sleep):
+    start = since = clock()
+    phase, history, context, primary = 'worker', [], {}, None
+    offset = 0
+    reason = None
+    last_dialog = None
+    dialog_since = start
+    limits = {'worker':10, 'idle-check':5, 'activate':15, 'configure-instance':8,
+              'new-document':12, 'close':10, 'cleanup':10}
+    while True:
+        now = clock()
+        if events.exists():
+            with events.open('rb') as f:
+                f.seek(offset)
+                for line in f:
+                    if not line.endswith(b'\n'):
+                        break
+                    event = json.loads(line.decode('utf-8-sig'))
+                    offset += len(line)
+                    phase, since = event['phase'], now
+                    history.append(dict(phase=phase, elapsed_ms=round(1000*(now-start))))
+                    context = event['host_context']
+                    primary = event.get('primary')
+        if proc.poll() is not None:
+            break
+        pids, dialogs = inventory()
+        if dialogs != last_dialog:
+            last_dialog, dialog_since = dialogs, now
+        reason = None
+        if dialogs and now-dialog_since >= 1:
+            reason = 'WORD_DIALOG'
+        elif now-start >= timeout or now-since >= limits.get(phase, 15 if mode=='probe' else 45):
+            reason = 'WORD_TIMEOUT'
+        if reason:
+            # Only stop the child PowerShell worker. No window messages or Word termination.
+            proc.kill()
+            proc.wait(timeout=3)
+            result = blocked(reason,phase,dialog_pids=dialogs,
+                             message='请查看 Word 弹窗并自行关闭。未终止 Word，勿自动重试。')
+            if primary and primary.get('status')=='BLOCKED':
+                result = dict(primary, cleanup_failure=result)
+            break
+        sleep(.2)
+    if not reason:
+        try:
+            data = (events.parent/'stdout').read_text(encoding='utf-8-sig').strip().splitlines()
+            result = json.loads(data[-1])
+            if not isinstance(result,dict) or result.get('status') not in ('PASS','BLOCKED') or proc.returncode:
+                raise ValueError()
+        except (ValueError,IndexError,OSError):
+            result = blocked('WORD_WORKER_FAILED',phase,returncode=proc.returncode,
+                             message=(events.parent/'stderr').read_bytes()[-1500:].decode('utf8','replace'))
+    pids, dialogs = inventory()
+    if result.get('status')=='PASS' and pids:
+        for _ in range(10):
+            sleep(.2)
+            pids, dialogs = inventory()
+            if not pids:
+                break
+        if pids:
+            result = blocked('WORD_STILL_RUNNING','cleanup',operation=result)
+    result.setdefault('host_context',context)
+    result.update(phases=history,elapsed_ms=round(1000*(clock()-start)),
+                  observed_word_pids=pids, remaining_dialog_pids=dialogs,
+                  temp_probe='PASS', policy_override=False, automatic_retries=0)
     return result
+
+
+def _invoke(mode, docx, folder, timeout):
+    events = folder/'events.jsonl'
+    try:
+        env = _worker_env(mode,docx,events)
+    except OSError as exc:
+        return blocked('WORD_TEMP_UNUSABLE','temp-check',message=str(exc),temp_probe='BLOCKED')
+    exe = Path(env['SystemRoot'])/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+    if not exe.is_file():
+        return blocked('POWERSHELL_MISSING','host')
+    try:
+        pids, dialogs = inventory()
+        if pids:
+            return blocked('WORD_ALREADY_RUNNING','idle-check',observed_word_pids=pids,dialog_pids=dialogs)
+        # Fixed command only; no interpolation of paths, document text or user input.
+        args = [str(exe),'-NoProfile','-NoLogo','-NonInteractive','-STA','-Command',SCRIPT]
+        with (folder/'stdout').open('wb') as out, (folder/'stderr').open('wb') as err:
+            proc = subprocess.Popen(args,env=env,stdin=subprocess.DEVNULL,stdout=out,stderr=err)
+            try:
+                return _watch(proc,events,min(timeout,35 if mode=='probe' else 120),mode)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3)
+    except (OSError,ValueError,subprocess.SubprocessError) as exc:
+        return blocked('WORD_MONITOR_FAILED','worker',message=str(exc))
 
 
 def run(mode, *, source=None, out=None, workspace=None, confirm_idle=False, timeout=120):
@@ -202,30 +325,51 @@ def run(mode, *, source=None, out=None, workspace=None, confirm_idle=False, time
         if visual_preflight.check_document(source)['issues']:return blocked('LAYOUT_RISK','preflight')
     root=out.parent if out else Path(workspace).resolve()
     root.mkdir(parents=True,exist_ok=True)
-    with TemporaryDirectory(prefix='pf-word-',dir=root,ignore_cleanup_errors=True) as tmp:
-        folder=Path(tmp);staged=folder/'roundtrip.docx'
-        if source:shutil.copyfile(source,staged)
-        result=_invoke(mode,staged,folder,timeout)
-        if result.get('status')!='PASS':return result
-        if not staged.is_file():return blocked('WORD_OUTPUT_MISSING','verify')
-        after=sx.package(staged)
-        if not isinstance(result.get('pages'),int) or result['pages']<1 or result.get('save_reopen')!='PASS':return blocked('WORD_RESULT_INCOMPLETE','verify')
-        if source:
-            if hashlib.sha256(source.read_bytes()).hexdigest()!=digest:return blocked('SOURCE_CHANGED','verify')
-            if visual_preflight.check_document(staged)['issues']:return blocked('LAYOUT_RISK','verify')
-            if crossref_gate.audit(staged)['status']!='PASS':return blocked('CROSSREF_CHANGED','verify')
-            def media(p):return sorted(hashlib.sha256(v).hexdigest() for k,v in p.items() if k.startswith('word/media/'))
-            if media(before)!=media(after):return blocked('MEDIA_CHANGED','verify')
-            if len(sx.Reference(source).section_blocks())!=len(sx.Reference(staged).section_blocks()):return blocked('SECTIONS_CHANGED','verify')
-            if text_signature(before)!=text_signature(after):return blocked('CONTENT_CHANGED','verify')
-            expected_toc=sum(1 for n in sx.xml(before['word/document.xml']).iter(sx.q('instrText')) if (n.text or '').lstrip().startswith('TOC '))
-            if result.get('toc_count')!=expected_toc:return blocked('TOC_COUNT_CHANGED','verify')
-            old_secs=list(sx.xml(before['word/document.xml']).iter(sx.q('sectPr')));new_secs=list(sx.xml(after['word/document.xml']).iter(sx.q('sectPr')))
-            for old,new in zip(old_secs,new_secs):
-                for tag in ('pgSz','pgMar','pgNumType','type'):
-                    a,b=sx.child(old,tag),sx.child(new,tag)
-                    if a is not None and (b is None or any(b.get(k)!=v for k,v in a.attrib.items())):return blocked('SECTION_POLICY_CHANGED','verify')
-            cli.publish(staged,out)
-            result.update(output=str(out),source_preserved=True,toc_state='WORD_UPDATED' if result['toc_count'] else 'NOT_REQUESTED')
-        result.update(desktop_word='PASS',visual_review='NOT_RUN',edit_insertion='NOT_RUN')
+    folder=root/('pf-word-'+uuid.uuid4().hex[:12])
+    folder.mkdir(mode=0o755 if os.name=='nt' else 0o700)
+    result={}
+    try:
+        result=_stage(mode,source,out,folder,timeout,before if source else None,digest if source else None)
         return result
+    finally:
+        try:
+            shutil.rmtree(folder)
+        except OSError as exc:
+            result.update(staging_cleanup_error=str(exc),staging_directory=str(folder))
+            if result.get('status')=='PASS':
+                result.update(status='BLOCKED',code='STAGING_CLEANUP_FAILED',phase='cleanup')
+
+
+def _stage(mode,source,out,folder,timeout,before,digest):
+    from . import cli,crossref_gate,visual_preflight
+    staged=folder/'roundtrip.docx'
+    if source:
+        shutil.copyfile(source,staged)
+        if hashlib.sha256(staged.read_bytes()).hexdigest()!=digest or gate(staged)!=before:
+            return blocked('SOURCE_CHANGED','stage')
+    result=_invoke(mode,staged,folder,timeout)
+    if result.get('status')!='PASS':return result
+    def failed(code,phase):
+        return blocked(code,phase,worker=result)
+    if not staged.is_file():return failed('WORD_OUTPUT_MISSING','verify')
+    after=sx.package(staged)
+    if not isinstance(result.get('pages'),int) or result['pages']<1 or result.get('save_reopen')!='PASS':return failed('WORD_RESULT_INCOMPLETE','verify')
+    if source:
+        if hashlib.sha256(source.read_bytes()).hexdigest()!=digest:return failed('SOURCE_CHANGED','verify')
+        if visual_preflight.check_document(staged)['issues']:return failed('LAYOUT_RISK','verify')
+        if crossref_gate.audit(staged)['status']!='PASS':return failed('CROSSREF_CHANGED','verify')
+        def media(p):return sorted(hashlib.sha256(v).hexdigest() for k,v in p.items() if k.startswith('word/media/'))
+        if media(before)!=media(after):return failed('MEDIA_CHANGED','verify')
+        if len(sx.Reference(source).section_blocks())!=len(sx.Reference(staged).section_blocks()):return failed('SECTIONS_CHANGED','verify')
+        if text_signature(before)!=text_signature(after):return failed('CONTENT_CHANGED','verify')
+        expected_toc=sum(1 for n in sx.xml(before['word/document.xml']).iter(sx.q('instrText')) if (n.text or '').lstrip().startswith('TOC '))
+        if result.get('toc_count')!=expected_toc:return failed('TOC_COUNT_CHANGED','verify')
+        old_secs=list(sx.xml(before['word/document.xml']).iter(sx.q('sectPr')));new_secs=list(sx.xml(after['word/document.xml']).iter(sx.q('sectPr')))
+        for old,new in zip(old_secs,new_secs):
+            for tag in ('pgSz','pgMar','pgNumType','type'):
+                a,b=sx.child(old,tag),sx.child(new,tag)
+                if a is not None and (b is None or any(b.get(k)!=v for k,v in a.attrib.items())):return failed('SECTION_POLICY_CHANGED','verify')
+        cli.publish(staged,out)
+        result.update(output=str(out),source_preserved=True,toc_state='WORD_UPDATED' if result['toc_count'] else 'NOT_REQUESTED')
+    result.update(desktop_word='PASS',visual_review='NOT_RUN',edit_insertion='NOT_RUN')
+    return result

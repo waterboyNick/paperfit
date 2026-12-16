@@ -1,0 +1,76 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from paperfit import word_desktop as wd
+
+
+class Watch(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.events = self.root/'events'
+        self.proc = Mock(returncode=0)
+        self.proc.poll.return_value = None
+        self.t = 0
+        self.event('activate')
+
+    def event(self, phase, primary=None):
+        self.events.write_text(json.dumps(dict(phase=phase, host_context={'session_id':1}, primary=primary))+'\n')
+
+    def watch(self, pids=(), dialogs=()):
+        def advance(x):
+            self.t += x
+        with patch.object(wd,'inventory',return_value=(list(pids),list(dialogs))):
+            return wd._watch(self.proc,self.events,35,'probe',lambda:self.t,advance)
+
+    def test_timeout_uses_current_phase(self):
+        result = self.watch([12])
+        self.assertEqual(result['code'],'WORD_TIMEOUT')
+        self.assertLess(self.t,16)
+        self.assertEqual(result['phase'],'activate')
+        self.assertEqual(result['observed_word_pids'],[12])
+        self.proc.kill.assert_called_once()
+
+    def test_dialog_early_stop(self):
+        result = self.watch([42],[42])
+        self.assertEqual(result['code'],'WORD_DIALOG')
+        self.assertLess(self.t,2)
+        self.assertEqual(result['dialog_pids'],[42])
+
+    def test_cleanup_does_not_mask_primary(self):
+        self.event('cleanup',dict(status='BLOCKED',phase='save',code='WORD_COM_FAILED',hresult='0x80004005'))
+        result = self.watch([10],[10])
+        self.assertEqual(result['phase'],'save')
+        self.assertEqual(result['hresult'],'0x80004005')
+        self.assertEqual(result['cleanup_failure']['code'],'WORD_DIALOG')
+
+    def test_exited_worker_telemetry(self):
+        self.proc.poll.return_value = 0
+        (self.root/'stdout').write_text(json.dumps(dict(status='PASS',phase='reopen')))
+        self.assertEqual(self.watch()['status'],'PASS')
+        self.assertEqual(self.watch([23])['code'],'WORD_STILL_RUNNING')
+        self.proc.kill.assert_not_called()
+
+    def test_temp_is_scoped_and_cleaned(self):
+        (self.root/'Temp').mkdir()
+        with patch.dict(os.environ,{'LOCALAPPDATA':str(self.root),'TEMP':'old'}):
+            env = wd._worker_env('probe',self.root/"a'b.docx",self.events)
+            self.assertEqual(os.environ['TEMP'],'old')
+            self.assertEqual({env[k] for k in ('TMP','TEMP','TMPDIR')},{str(self.root/'Temp')})
+            self.assertEqual(list((self.root/'Temp').iterdir()),[])
+            self.assertNotIn(str(self.root),wd.SCRIPT)
+
+    def test_failed_probe_does_not_start_worker(self):
+        with patch.dict(os.environ,{'LOCALAPPDATA':str(self.root)}),patch.object(wd.subprocess,'Popen') as popen:
+            self.assertEqual(wd._invoke('probe',self.root/'a.docx',self.root,35)['code'],'WORD_TEMP_UNUSABLE')
+            popen.assert_not_called()
+
+    def test_existing_word_stops_before_com(self):
+        (self.root/'Temp').mkdir()
+        with patch.dict(os.environ,{'LOCALAPPDATA':str(self.root),'SystemRoot':str(self.root)}),patch.object(Path,'is_file',return_value=True),patch.object(wd,'inventory',return_value=([88],[])),patch.object(wd.subprocess,'Popen') as popen:
+            self.assertEqual(wd._invoke('probe',self.root/'a.docx',self.root,35)['code'],'WORD_ALREADY_RUNNING')
+            popen.assert_not_called()

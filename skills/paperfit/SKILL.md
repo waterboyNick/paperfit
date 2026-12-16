@@ -58,3 +58,5 @@ Ordinary document tasks never install or upgrade a working PaperFit environment.
 ## dev14 封面与真实 Word 验收
 - 学习完整封面时核对 `cover_block_inventory`，按 docs/THESIS.md 的 `cover_layout` 映射源块、全部字段、空白间距、图形和明确省略项。用户明确授权的单独本地图片用 `thesis.cover.images` 指定路径，禁止自动复制原稿图片、签名、私人内容。构建和审计必须通过，仍需真实 Word 视觉核对。
 - 取得用户确认 Word 已退出后，用固定 launcher 先执行 `word-probe --workspace WORKSPACE --confirm-idle`，再对纯文字/静态图片 DOCX 执行 `word-finalize INPUT.docx --out NEW.docx --confirm-idle`。失败保留具体阶段、HRESULT、消息，与用户交互式会话结果对照；不修改系统，不终止用户 Word，不将 LibreOffice 预览视作 Word 验收。Word 视觉、编辑插入另行确认。
+
+- dev15 Word 自动化只在用户确认已退出 Word 后运行。遇到 WORD_DIALOG、WORD_TIMEOUT、WORD_TEMP_UNUSABLE 或宿主限制时保留原始错误、阶段耗时和清理状态，停止本次调用。不得申请执行策略例外、结束 Word、修改 ACL 或重复请求同一权限。仅将实际 Word 更新并重开的副本标记为自动化通过，视觉和插入编辑需另外核验。

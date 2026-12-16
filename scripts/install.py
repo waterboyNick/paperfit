@@ -226,7 +226,8 @@ description: 使用本地 PaperFit 生成可编辑 Word、学习学校参考模�
 - 跨节文字角色：`template roles-inspect REFERENCE.docx` 后按 docs/TEMPLATE_DIAGNOSIS.md 实际核对页面所在节、角色/文字 run 与书面规则，再 `template roles-learn REFERENCE.docx --name NAME --review REVIEW.json`。只批准真实确认的样本，报告 role_provenance 与 unconfirmed_roles_used；不复制原生编号或完整学校前置页，四级正文标题保留输入编号，目录仍1–3级。
 - 完整论文组装（dev13）：先执行 `template thesis-plan-inspect REFERENCE.docx` 检查实际分节、页码、表格和编号；用 roles-learn 保存独立正文模板，再按 docs/THESIS.md 核对 `paperfit-thesis-plan/2` 的结构和全部格式，`template thesis-plan REFERENCE.docx --base BODY --name NEW --review REVIEW.json`。使用新名称且暂不切换默认。原生标题编号要求稿件标题不带编号；学校模板若使用行内摘要、独立声明、表格封面或连续页码，按实际要求选择结构，不能强制使用通用三节。检查实际 plan_audit，未确认规则、原件未迁移的结构和 Word 更新域/目视状态单独说明。
 - dev14 封面：核对 `cover_block_inventory`，按 docs/THESIS.md 的 `cover_layout` 映射原块、完整字段、间距、图形及明确省略项。仅在用户授权后用 `thesis.cover.images` 指定独立本地 PNG/JPEG，严禁自动复制原稿资源。缺字段或图形不得生成。
-- dev14 Word：先取得用户确认已退出 Word，再运行 `word-probe --workspace WORKSPACE --confirm-idle`；纯文字和静态图片稿使用 `word-finalize INPUT.docx --out NEW.docx --confirm-idle`。保留 phase、HRESULT、消息，对照交互式会话和 Harness；不修改 Office 设置或杀 Word 进程。成功也须核对 Word 视觉和编辑；详见 docs/THESIS.md。
+- dev15 Word 自动化只在用户确认已退出 Word 后运行。遇到 WORD_DIALOG、WORD_TIMEOUT、WORD_TEMP_UNUSABLE 或宿主限制时保留原始错误、阶段耗时和清理状态，停止本次调用。不得申请执行策略例外、结束 Word、修改 ACL 或重复请求同一权限。仅将实际 Word 更新并重开的副本标记为自动化通过，视觉和插入编辑需另外核验。
+- Word：先取得用户确认已退出 Word，再运行 `word-probe --workspace WORKSPACE --confirm-idle`；纯文字和静态图片稿使用 `word-finalize INPUT.docx --out NEW.docx --confirm-idle`。保留 phase、HRESULT、消息，对照交互式会话和 Harness；不修改 Office 设置或杀 Word 进程。成功也须核对 Word 视觉和编辑；详见 docs/THESIS.md。
 - `inspect OLD.docx` / `reformat OLD.docx --template NAME --out NEW.docx`：按 docs/REFORMAT.md 保守重排、必要时确认角色与目标节。
 - `math CASES.json --out NEW.docx`：只在官方 MathType 后端实际可用时调用。不得替换为 OMML、纯图或临时手绘。`build` 同样支持公式。
 - `audit NEW.docx`：结构检查，仍须检查视觉与桌面编辑边界。

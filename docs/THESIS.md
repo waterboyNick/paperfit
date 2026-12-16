@@ -161,3 +161,5 @@ Word 更新与桌面验收：用户自行退出所有 Word 后，在固定 launc
 仅实测成功可认定 Word 自动化通过；视觉检查与插入新标题后更新目录、
 另存重开仍须独立验收。错误保留 phase、HRESULT、消息，不改系统设置，
 不终止 Word 进程。源码仓库有更完整的 WORD_DESKTOP_DEV14.md。
+
+- dev15 Word 自动化只在用户确认已退出 Word 后运行。遇到 WORD_DIALOG、WORD_TIMEOUT、WORD_TEMP_UNUSABLE 或宿主限制时保留原始错误、阶段耗时和清理状态，停止本次调用。不得申请执行策略例外、结束 Word、修改 ACL 或重复请求同一权限。仅将实际 Word 更新并重开的副本标记为自动化通过，视觉和插入编辑需另外核验。
