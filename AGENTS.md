@@ -1,5 +1,7 @@
 # PaperFit development instructions
 
+For an end-user DeepSeek Harness installation, follow START.md at this checkout. Keep the user project root distinct from the downloaded repository. Development tests and release procedures do not apply to an ordinary install.
+
 PaperFit is a local formatting skill, independent of the model provider. Follow user-approved scope: GitHub + Agent Skill + local engine only; no website, cloud, model API, user database, desktop client or scientific writing/research system.
 
 - Preserve original user inputs; stage results, audit the actual output, and deliver separate files. No unsupported equation downgrade, invented citations, or unsupported claims of formatting compatibility.

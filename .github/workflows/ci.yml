@@ -30,6 +30,24 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: paperfit doctor
       - run: paperfit self-test
+  windows-first-use:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision a clean user runtime and reuse it
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'pf-fresh'
+          $env:LOCALAPPDATA = Join-Path $root 'local'
+          $env:ProgramFiles = Join-Path $root 'empty'
+          $project = Join-Path $root '中文 project'
+          New-Item -Type Directory -Force -Path $env:LOCALAPPDATA,$project | Out-Null
+          $first = & ./Install.ps1 -Workspace $project | ConvertFrom-Json
+          if ($first.action -ne 'INSTALLED' -or $first.sample_build_audit -ne 'PASS') { throw 'First use failed' }
+          $second = & ./Install.ps1 -Workspace $project | ConvertFrom-Json
+          if ($second.action -ne 'REUSED' -or $first.argv[0] -ne $second.argv[0]) { throw 'Runtime was not reused' }
+          if (!(Test-Path -LiteralPath "$project/.dsh/skills/paperfit/SKILL.md")) { throw 'Skill not registered' }
   native-mathtype:
     runs-on: ubuntu-latest
     env:
