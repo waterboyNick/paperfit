@@ -357,7 +357,11 @@ def _invoke(mode, docx, folder, timeout):
         env = _worker_env(mode,docx,events)
     except OSError as exc:
         return blocked('WORD_TEMP_UNUSABLE','temp-check',message=str(exc),temp_probe='BLOCKED')
-    exe = Path(env['SystemRoot'])/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+    # Unlike os.environ on Windows, its plain dict copy is case-sensitive.
+    root = env.get('SYSTEMROOT') or env.get('SystemRoot')
+    if not root or not Path(root).is_absolute():
+        return blocked('WINDOWS_ROOT_UNAVAILABLE','host')
+    exe = Path(root)/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
     if not exe.is_file():
         return blocked('POWERSHELL_MISSING','host')
     try:

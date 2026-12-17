@@ -94,3 +94,13 @@ class Watch(unittest.TestCase):
             result=wd._desktop_host('edit',self.root/'roundtrip.docx',self.root,120)
         self.assertEqual(result['host_python'],'base')
         self.assertEqual(run.call_args.args[0][1:3],['-I','-S'])
+
+    def test_windows_uppercase_environment_copy(self):
+        for key in ('SYSTEMROOT', 'SystemRoot'):
+            with self.subTest(key=key), patch.object(wd,'_worker_env',return_value={key:str(self.root)}), patch.object(Path,'is_file',return_value=True), patch.object(wd,'inventory',return_value=([88],[])):
+                self.assertEqual(wd._invoke('probe',self.root/'a.docx',self.root,35)['code'],'WORD_ALREADY_RUNNING')
+
+    def test_no_windows_root(self):
+        with patch.object(wd,'_worker_env',return_value={}),patch.object(wd.subprocess,'Popen') as proc:
+            self.assertEqual(wd._invoke('probe',self.root/'a.docx',self.root,35)['code'],'WINDOWS_ROOT_UNAVAILABLE')
+            proc.assert_not_called()
