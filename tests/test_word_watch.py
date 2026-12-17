@@ -104,3 +104,31 @@ class Watch(unittest.TestCase):
         with patch.object(wd,'_worker_env',return_value={}),patch.object(wd.subprocess,'Popen') as proc:
             self.assertEqual(wd._invoke('probe',self.root/'a.docx',self.root,35)['code'],'WINDOWS_ROOT_UNAVAILABLE')
             proc.assert_not_called()
+
+    def test_edit_failure_waits_without_losing_error(self):
+        self.proc.poll.return_value=0
+        data=dict(status='BLOCKED',code='PF_EDIT_WRONG_LEVEL',cleanup_steps=['application-quit'])
+        (self.root/'stdout').write_text(json.dumps(data))
+        def advance(t):
+            self.t+=t
+        with patch.object(wd,'inventory',side_effect=lambda:([42] if self.t<3 else [],[])):
+            r=wd._watch(self.proc,self.events,120,'edit',lambda:self.t,advance)
+        self.assertEqual(r['code'],data['code'])
+        self.assertEqual(r['observed_word_pids'],[])
+        self.assertGreaterEqual(r['exit_wait_ms'],3000)
+
+    def test_opt_in_edit_evidence(self):
+        from docx import Document
+        from types import SimpleNamespace
+        source=self.root/'original.docx'
+        Document().save(source)
+        def fake(mode,staged,folder,timeout):
+            (folder/'edit.docx').write_bytes(staged.read_bytes())
+            return wd.blocked('PF_EDIT_NOT_SEQUENTIAL','edit-insert')
+        out=self.root/'out.docx'
+        with patch.object(wd,'os',SimpleNamespace(name='nt')),patch.object(wd,'_desktop_host',side_effect=fake):
+            r=wd.run('edit',source=source,out=out,confirm_idle=True,keep_evidence=True)
+        self.assertFalse(out.exists())
+        self.assertEqual(len(r['evidence']),2)
+        for name in r['evidence']:
+            self.assertEqual((self.root/name).read_bytes(),source.read_bytes())

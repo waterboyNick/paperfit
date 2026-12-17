@@ -126,4 +126,18 @@ class StructureV2(unittest.TestCase):
         sx.child(level,'numFmt').set(sx.q('val'),'none')
         d.save(cached)
         self.assertEqual(roundtrip_issues(out,cached,1),['HEADING_NUMBERING_CHANGED','TOC_LABEL_CHANGED'])
+
+class StyleLinkTest(unittest.TestCase):
+    def test_style_only_heading_has_explicit_level(self):
+        from docx.enum.style import WD_STYLE_TYPE
+        for scheme in ts.SCHEMES:
+            doc=Document()
+            for i in range(1,len(ts.SCHEMES[scheme])+1):
+                doc.styles.add_style('AWLearnedUnnumberedHeading'+str(i),WD_STYLE_TYPE.PARAGRAPH)
+            _,nid=ts.add_native_numbering(doc,[],{'blocks':[]},scheme)
+            for i in range(len(ts.SCHEMES[scheme])):
+                p=doc.add_paragraph('Added',style='AWLearnedUnnumberedHeading'+str(i+1))
+                link=sx.child(sx.child(p.style.element,'pPr'),'numPr')
+                self.assertEqual(sx.val(link,'ilvl'),str(i))
+                self.assertEqual(sx.val(link,'numId'),str(nid))
 if __name__=='__main__':unittest.main()

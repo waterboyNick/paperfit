@@ -37,7 +37,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Write-WordEvent 'idle-check'
-$app = $null; $doc = $null; $security = $null; $result = $null; $owned = $false
+$diag = $null; $app = $null; $doc = $null; $security = $null; $result = $null; $owned = $false
 try {
     if (Get-Process -Name WINWORD -ErrorAction SilentlyContinue) {
         throw 'Word is already running. Close it yourself before this opt-in automation.'
@@ -110,40 +110,93 @@ try {
         [IO.File]::Copy($Docx,$testPath)
         $doc = $app.Documents.Open($testPath,$false,$false,$false)
         $marker = 'PaperFitEdit' + [guid]::NewGuid().ToString('N')
-        $style = $null
+        $diag = @{stage='locate';save_reopen='PASS';pages=$pageCount;toc_count=$tocCount}
+        function Read-Label($p) {
+            $lf = $p.Range.ListFormat
+            return @{label=[string]$lf.ListString;value=[int]$lf.ListValue;level=[int]$lf.ListLevelNumber;outline=[int]$p.OutlineLevel;style=[string]$p.Range.Style.NameLocal}
+        }
+        function Assert-Edit($condition,$code) {
+            if (!$condition) { throw "PF_EDIT_$code" }
+        }
+        $anchor = $null
         foreach ($para in $doc.Paragraphs) {
             if ($para.OutlineLevel -eq 2 -and $para.Range.ListFormat.ListString) {
-                $style = $para.Range.Style.NameLocal
-                $at = $para.Range.End
-                $prevLabel = $para.Range.ListFormat.ListString
+                $anchor = $para
                 break
             }
         }
-        if (!$style) { throw 'No numbered level-two heading' }
-        $doc.Range($at,$at).InsertBefore($marker + [char]13)
-        $added = $doc.Range($at,($at+$marker.Length))
-        $added.Style = $style
-        $label = $added.ListFormat.ListString
-        if (!$label -or $label -eq $prevLabel) { throw 'New heading failed to advance' }
+        Assert-Edit ($null -ne $anchor) 'ANCHOR_MISSING'
+        $before = Read-Label $anchor
+        $diag.before = $before
+        Assert-Edit ($before.level -eq 2) 'ANCHOR_LEVEL'
+        $peer = $null
+        $scan = $doc.Range($anchor.Range.End,$doc.Content.End)
+        foreach ($para in $scan.Paragraphs) {
+            if ($para.OutlineLevel -eq 1) { break }
+            if ($para.OutlineLevel -eq 2) { $peer = $para; break }
+        }
+        if ($null -ne $peer) { $diag.peer_before = Read-Label $peer }
+        Write-WordEvent 'edit-insert'
+        $diag.stage='insert'
+        $at = $anchor.Range.End
+        $where = $doc.Range($at,$at)
+        $newPara = $doc.Paragraphs.Add($where)
+        $newPara.Range.InsertBefore($marker)
+        $newPara = $doc.Range($at,($at+1)).Paragraphs.Item(1)
+        Assert-Edit ($newPara.Range.Text.Trim() -eq $marker) 'POSITION'
+        $newPara.Style = $before.style
+        $newPara.Range.ParagraphFormat.Reset()
+        $doc.Repaginate()
+        $added = Read-Label $newPara
+        $diag.inserted = $added
+        $diag.previous = Read-Label ($newPara.Previous())
+        $doc.Save()
+        Assert-Edit ($diag.previous.label -eq $before.label) 'PREVIOUS_CHANGED'
+        Assert-Edit ($added.outline -eq 2 -and $added.level -eq 2) 'WRONG_LEVEL'
+        Assert-Edit ($added.label -and $added.label -ne $before.label -and $added.value -eq ($before.value+1)) 'NOT_SEQUENTIAL'
+        if ($null -ne $peer) {
+            $following = $doc.Range($newPara.Range.End,$doc.Content.End)
+            foreach ($item in $following.Paragraphs) {
+                if ($item.OutlineLevel -eq 1) { break }
+                if ($item.OutlineLevel -eq 2) {
+                    $diag.peer_after = Read-Label $item
+                    break
+                }
+            }
+            Assert-Edit ($diag.peer_after.value -eq ($diag.peer_before.value+1) -and $diag.peer_after.level -eq 2) 'PEER_NOT_RENUMBERED'
+        }
+        Write-WordEvent 'edit-toc'
+        $diag.stage='toc'
         $doc.TablesOfContents.Item(1).Update()
         $doc.Repaginate()
         $doc.TablesOfContents.Item(1).UpdatePageNumbers()
         $doc.Save()
         $doc.Close(0); $doc = $null
         Write-WordEvent 'edit-reopen'
+        $diag.stage='reopen'
         $doc = $app.Documents.Open($testPath,$false,$true,$false)
         $cached = $doc.TablesOfContents.Item(1).Range.Text -replace '\s',''
-        if (!$cached.Contains(($label -replace '\s','')+$marker)) { throw 'Inserted number missing from TOC' }
-        $found = $false
+        Assert-Edit ($cached.Contains(($added.label -replace '\s','')+$marker)) 'TOC_MISMATCH'
         foreach ($para in $doc.Paragraphs) {
-            if ($para.Range.Text.Trim() -eq $marker -and $para.Range.ListFormat.ListString -eq $label) { $found=$true; break }
+            if ($para.Range.Text.Trim() -eq $marker) {
+                $diag.reopened = Read-Label $para
+                break
+            }
         }
-        if (!$found) { throw 'Inserted heading changed on reopen' }
+        Assert-Edit ($diag.reopened.label -eq $added.label -and $diag.reopened.level -eq 2) 'REOPEN_MISMATCH'
     }
     $result = @{status='PASS';phase='reopen' ;word_version=$version;pages=$pageCount;toc_count=$tocCount;save_reopen='PASS'}
-    if ($Mode -eq 'edit') { $result.edit_insertion='PASS' }
+    if ($Mode -eq 'edit') { $result.edit_insertion='PASS'; $result.edit_diagnostics=$diag }
 } catch {
     $result = @{status='BLOCKED';phase=$phase;code='WORD_COM_FAILED';hresult=('0x{0:X8}' -f $_.Exception.HResult);message=$_.Exception.Message}
+    if ($null -ne $diag) {
+        $result.edit_insertion='BLOCKED'
+        $result.edit_diagnostics=$diag
+        if ($result.message -match '^PF_EDIT_[A-Z_]+$') {
+            $result.code=$result.message
+            $result.Remove('hresult')
+        }
+    }
 } finally {
     try { Write-WordEvent 'cleanup' $result } catch { $result.telemetry_error = $_.Exception.Message }
     $errors = @()
@@ -334,7 +387,7 @@ def _watch(proc, events, timeout, mode, clock=time.monotonic, sleep=time.sleep):
             result = blocked('WORD_WORKER_FAILED',phase,returncode=proc.returncode,
                              message=(events.parent/'stderr').read_bytes()[-1500:].decode('utf8','replace'))
     pids, dialogs = inventory()
-    if result.get('status')=='PASS' and pids:
+    if pids and not reason and (result.get('status')=='PASS' or 'application-quit' in result.get('cleanup_steps',[])):
         wait_start = clock()
         for _ in range(75):
             sleep(.2)
@@ -342,7 +395,10 @@ def _watch(proc, events, timeout, mode, clock=time.monotonic, sleep=time.sleep):
             if not pids:
                 break
         if pids:
-            result = blocked('WORD_STILL_RUNNING','cleanup',operation=result)
+            if result.get('status')=='PASS':
+                result = blocked('WORD_STILL_RUNNING','cleanup',operation=result)
+            else:
+                result['exit_warning']='WORD_STILL_RUNNING'
         result['exit_wait_ms'] = round(1000*(clock()-wait_start))
     result.setdefault('host_context',context)
     result.update(phases=history,elapsed_ms=round(1000*(clock()-start)),
@@ -382,7 +438,7 @@ def _invoke(mode, docx, folder, timeout):
         return blocked('WORD_MONITOR_FAILED','worker',message=str(exc))
 
 
-def run(mode, *, source=None, out=None, workspace=None, confirm_idle=False, timeout=120):
+def run(mode, *, source=None, out=None, workspace=None, confirm_idle=False, timeout=120, keep_evidence=False):
     if not confirm_idle:return blocked('CONFIRM_IDLE_REQUIRED','consent')
     if os.name!='nt':return blocked('WINDOWS_REQUIRED','host')
     from . import cli, crossref_gate, visual_preflight
@@ -401,6 +457,18 @@ def run(mode, *, source=None, out=None, workspace=None, confirm_idle=False, time
         result=_stage(mode,source,out,folder,timeout,before if source else None,digest if source else None)
         return result
     finally:
+        if keep_evidence and mode=='edit' and result.get('status')!='PASS':
+            result['evidence']=[]
+            for name in ('roundtrip.docx','edit.docx'):
+                sample=folder/name
+                target=out.parent/(out.stem+'-REVIEW-'+name)
+                if sample.is_file() and not sample.is_symlink():
+                    try:
+                        with sample.open('rb') as src, target.open('xb') as dest:
+                            shutil.copyfileobj(src,dest)
+                        result['evidence'].append(target.name)
+                    except OSError as exc:
+                        result.setdefault('evidence_errors',[]).append(str(exc))
         try:
             shutil.rmtree(folder)
         except OSError as exc:

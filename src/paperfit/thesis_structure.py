@@ -178,6 +178,7 @@ def add_native_numbering(doc, original, spec, scheme):
         if style is not None:
             lvl.append(sx.elt('pStyle',{'val':sid}))
             link=sx.elt('numPr')
+            link.append(sx.elt('ilvl',{'val':i}))
             link.append(sx.elt('numId',{'val':nid}))
             sx.set_ordered(style.element.get_or_add_pPr(),link)
         lvl.append(sx.elt('suff',{'val':'space'}));lvl.append(sx.elt('lvlText',{'val':pattern}));lvl.append(sx.elt('lvlJc',{'val':'left'}))
@@ -219,6 +220,6 @@ def numbering_audit(ref, blocks, spec, scheme):
         sid=f'AWLearnedUnnumberedHeading{i+1}'
         if sid in ref.st:
             link=sx.child(sx.child(ref.st[sid],'pPr'),'numPr')
-            if sx.val(lvl,'pStyle')!=sid or sx.val(link,'numId')!=nid:return False
+            if sx.val(lvl,'pStyle')!=sid or sx.val(link,'numId')!=nid or sx.val(link,'ilvl')!=str(i):return False
         if lvl.get(Q('ilvl'))!=str(i) or sx.val(lvl,'start')!='1' or sx.val(lvl,'numFmt')!=fmt or sx.val(lvl,'lvlText')!=pattern or sx.val(lvl,'suff')!='space' or sx.val(lvl,'lvlRestart') is not None:return False
     return True
