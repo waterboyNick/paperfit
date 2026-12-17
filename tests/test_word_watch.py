@@ -74,3 +74,23 @@ class Watch(unittest.TestCase):
         with patch.dict(os.environ,{'LOCALAPPDATA':str(self.root),'SystemRoot':str(self.root)}),patch.object(Path,'is_file',return_value=True),patch.object(wd,'inventory',return_value=([88],[])),patch.object(wd.subprocess,'Popen') as popen:
             self.assertEqual(wd._invoke('probe',self.root/'a.docx',self.root,35)['code'],'WORD_ALREADY_RUNNING')
             popen.assert_not_called()
+
+    def test_delayed_exit(self):
+        self.proc.poll.return_value=0
+        (self.root/'stdout').write_text('{"status":"PASS"}')
+        def advance(t):
+            self.t+=t
+        with patch.object(wd,'inventory',side_effect=lambda:([123] if self.t<4.7 else [],[])):
+            r=wd._watch(self.proc,self.events,120,'edit',lambda:self.t,advance)
+        self.assertEqual(r['status'],'PASS')
+        self.assertTrue(4700<=r['exit_wait_ms']<=5000)
+
+    def test_decimal_default_keeps_restart(self):
+        self.assertEqual(wd.page_policy(None),wd.page_policy(wd.sx.elt('pgNumType',{'fmt':'decimal'})))
+        self.assertNotEqual(wd.page_policy(None),wd.page_policy(wd.sx.elt('pgNumType',{'start':'1'})))
+
+    def test_worker_path(self):
+        with patch.object(wd.sys,'prefix','venv'),patch.object(wd.sys,'platform','win32'),patch.object(Path,'is_file',return_value=True),patch.object(wd.subprocess,'run',return_value=Mock(returncode=0,stdout=b'{"status":"PASS"}')) as run:
+            result=wd._desktop_host('edit',self.root/'roundtrip.docx',self.root,120)
+        self.assertEqual(result['host_python'],'base')
+        self.assertEqual(run.call_args.args[0][1:3],['-I','-S'])

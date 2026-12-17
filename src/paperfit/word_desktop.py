@@ -14,9 +14,13 @@ import shutil
 import subprocess
 import time
 import uuid
-from .word_watch import inventory
-
-from . import style_extraction as sx
+import sys
+if __package__:
+    from .word_watch import inventory
+    from . import style_extraction as sx
+else:
+    import runpy
+    inventory = runpy.run_path(str(Path(__file__).with_name('word_watch.py')))['inventory']
 
 # Keep the script in the package to support offline installs. No execution-policy
 # override; a policy block is reported to the caller.
@@ -80,6 +84,7 @@ try {
         foreach ($toc in $doc.TablesOfContents) { $toc.Update() }
         $doc.Repaginate()
         foreach ($toc in $doc.TablesOfContents) { $toc.UpdatePageNumbers() }
+        $doc.Repaginate()
         $tocCount = $doc.TablesOfContents.Count
         $pageCount = $doc.ComputeStatistics(2)
         Write-WordEvent 'save'
@@ -88,6 +93,8 @@ try {
         $doc.Close(0); $doc = $null
         Write-WordEvent 'reopen'
         $doc = $app.Documents.Open($Docx, $false, $true, $false)
+        $doc.Repaginate()
+        if ($doc.ComputeStatistics(2) -ne $pageCount) { throw 'Page count changed after reopen' }
         if ($doc.TablesOfContents.Count -ne $tocCount) { throw 'TOC count changed after reopen' }
         foreach ($toc in $doc.TablesOfContents) {
             if ($toc.Range.Text -notmatch "(?m)`t(?:[0-9]+|[IVXLCDMivxlcdm]+)\s*(?:\r|$)") {
@@ -95,7 +102,46 @@ try {
             }
         }
     }
-    $result = @{status='PASS';phase='reopen';word_version=$version;pages=$pageCount;toc_count=$tocCount;save_reopen='PASS'}
+    if ($Mode -eq 'edit') {
+        Write-WordEvent 'edit-copy'
+        if ($tocCount -ne 1) { throw 'Edit test requires one TOC' }
+        $doc.Close(0); $doc = $null
+        $testPath = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Docx),'edit.docx')
+        [IO.File]::Copy($Docx,$testPath)
+        $doc = $app.Documents.Open($testPath,$false,$false,$false)
+        $marker = 'PaperFitEdit' + [guid]::NewGuid().ToString('N')
+        $style = $null
+        foreach ($para in $doc.Paragraphs) {
+            if ($para.OutlineLevel -eq 2 -and $para.Range.ListFormat.ListString) {
+                $style = $para.Range.Style.NameLocal
+                $at = $para.Range.End
+                $prevLabel = $para.Range.ListFormat.ListString
+                break
+            }
+        }
+        if (!$style) { throw 'No numbered level-two heading' }
+        $doc.Range($at,$at).InsertBefore($marker + [char]13)
+        $added = $doc.Range($at,($at+$marker.Length))
+        $added.Style = $style
+        $label = $added.ListFormat.ListString
+        if (!$label -or $label -eq $prevLabel) { throw 'New heading failed to advance' }
+        $doc.TablesOfContents.Item(1).Update()
+        $doc.Repaginate()
+        $doc.TablesOfContents.Item(1).UpdatePageNumbers()
+        $doc.Save()
+        $doc.Close(0); $doc = $null
+        Write-WordEvent 'edit-reopen'
+        $doc = $app.Documents.Open($testPath,$false,$true,$false)
+        $cached = $doc.TablesOfContents.Item(1).Range.Text -replace '\s',''
+        if (!$cached.Contains(($label -replace '\s','')+$marker)) { throw 'Inserted number missing from TOC' }
+        $found = $false
+        foreach ($para in $doc.Paragraphs) {
+            if ($para.Range.Text.Trim() -eq $marker -and $para.Range.ListFormat.ListString -eq $label) { $found=$true; break }
+        }
+        if (!$found) { throw 'Inserted heading changed on reopen' }
+    }
+    $result = @{status='PASS';phase='reopen' ;word_version=$version;pages=$pageCount;toc_count=$tocCount;save_reopen='PASS'}
+    if ($Mode -eq 'edit') { $result.edit_insertion='PASS' }
 } catch {
     $result = @{status='BLOCKED';phase=$phase;code='WORD_COM_FAILED';hresult=('0x{0:X8}' -f $_.Exception.HResult);message=$_.Exception.Message}
 } finally {
@@ -289,13 +335,15 @@ def _watch(proc, events, timeout, mode, clock=time.monotonic, sleep=time.sleep):
                              message=(events.parent/'stderr').read_bytes()[-1500:].decode('utf8','replace'))
     pids, dialogs = inventory()
     if result.get('status')=='PASS' and pids:
-        for _ in range(10):
+        wait_start = clock()
+        for _ in range(75):
             sleep(.2)
             pids, dialogs = inventory()
             if not pids:
                 break
         if pids:
             result = blocked('WORD_STILL_RUNNING','cleanup',operation=result)
+        result['exit_wait_ms'] = round(1000*(clock()-wait_start))
     result.setdefault('host_context',context)
     result.update(phases=history,elapsed_ms=round(1000*(clock()-start)),
                   observed_word_pids=pids, remaining_dialog_pids=dialogs,
@@ -336,7 +384,8 @@ def run(mode, *, source=None, out=None, workspace=None, confirm_idle=False, time
     from . import cli, crossref_gate, visual_preflight
     source=Path(source).resolve() if source else None
     out=cli.output_path(out) if out else None
-    if mode=='finalize':
+    if mode not in ("probe","finalize","edit"):return blocked("INVALID_MODE","preflight")
+    if mode in ('finalize','edit'):
         before=gate(source); digest=hashlib.sha256(source.read_bytes()).hexdigest()
         if visual_preflight.check_document(source)['issues']:return blocked('LAYOUT_RISK','preflight')
     root=out.parent if out else Path(workspace).resolve()
@@ -363,7 +412,7 @@ def _stage(mode,source,out,folder,timeout,before,digest):
         shutil.copyfile(source,staged)
         if hashlib.sha256(staged.read_bytes()).hexdigest()!=digest or gate(staged)!=before:
             return blocked('SOURCE_CHANGED','stage')
-    result=_invoke(mode,staged,folder,timeout)
+    result=_desktop_host(mode,staged,folder,timeout)
     if result.get('status')!='PASS':return result
     def failed(code,phase):
         return blocked(code,phase,worker=result)
@@ -384,8 +433,86 @@ def _stage(mode,source,out,folder,timeout,before,digest):
         for old,new in zip(old_secs,new_secs):
             for tag in ('pgSz','pgMar','pgNumType','type'):
                 a,b=sx.child(old,tag),sx.child(new,tag)
-                if a is not None and (b is None or any(b.get(k)!=v for k,v in a.attrib.items())):return failed('SECTION_POLICY_CHANGED','verify')
+                if tag=='pgNumType':
+                    if page_policy(a)!=page_policy(b):return failed('SECTION_POLICY_CHANGED','verify')
+                elif a is not None and (b is None or any(b.get(k)!=v for k,v in a.attrib.items())):return failed('SECTION_POLICY_CHANGED','verify')
+        if mode=='edit' and result.get('edit_insertion')!='PASS':
+            return failed('EDIT_NOT_VERIFIED','verify')
+        issues=roundtrip_issues(source,staged,expected_toc)
+        if issues:
+            return blocked('WORD_LAYOUT_CHANGED','verify',issues=issues,worker=result)
         cli.publish(staged,out)
         result.update(output=str(out),source_preserved=True,toc_state='WORD_UPDATED' if result['toc_count'] else 'NOT_REQUESTED')
-    result.update(desktop_word='PASS',visual_review='NOT_RUN',edit_insertion='NOT_RUN')
+    result.update(desktop_word='PASS',visual_review='NOT_RUN',edit_insertion=result.get('edit_insertion','NOT_RUN'))
     return result
+
+
+def page_policy(node):
+    # Word omits decimal and may remove an otherwise empty pgNumType.
+    attrs=dict(node.attrib) if node is not None else {}
+    attrs.setdefault(sx.q('fmt'),'decimal')
+    return attrs
+
+
+def roundtrip_issues(source, staged, expected_toc):
+    """Word may preserve paragraph numIds but reset lower list levels to none."""
+    from docx import Document
+
+    def headings(path):
+        ref=sx.Reference(path)
+        for para in ref.ps:
+            if not re.fullmatch('awlearnedunnumberedheading[1-4]',ref.sid(para),re.I):
+                continue
+            nid,lev,ab=ref.num_info(para)
+            level=next((n for n in ab.findall(sx.q('lvl'))
+                        if n.get(sx.q('ilvl'))==str(lev)),None) if ab is not None else None
+            yield (ref.sid(para).lower(),lev,sx.val(level,'numFmt'),sx.val(level,'lvlText'))
+
+    def rows(path):
+        for p in Document(path).paragraphs:
+            name=p.style.name.lower()
+            if re.fullmatch('toc [1-4]',name) and p.text.strip():
+                parts=p.text.rsplit('\t',1)
+                page=parts.pop() if len(parts)==2 and re.fullmatch(
+                    r'(?:[0-9]+|[ivxlcdm]+)',parts[-1].strip(),re.I) else None
+                yield (name,re.sub(r'\s','',''.join(parts)),page)
+
+    issues=[]
+    if list(headings(source))!=list(headings(staged)):
+        issues.append('HEADING_NUMBERING_CHANGED')
+    if expected_toc:
+        old,new=list(rows(source)),list(rows(staged))
+        if not new or any(not page for _,_,page in new):
+            issues.append('TOC_PAGE_MISSING')
+        if [r[:2] for r in old]!=[r[:2] for r in new]:
+            issues.append('TOC_LABEL_CHANGED')
+    return issues
+
+
+def _desktop_host(mode, staged, folder, timeout):
+    # Only the isolated stdlib worker needs the user's Temp. Keep the
+    # installed CLI, input gate, audits and publication in the managed runtime.
+    if sys.prefix == sys.base_prefix or sys.platform != 'win32':
+        return _invoke(mode,staged,folder,timeout)
+    exe=Path(sys.base_prefix)/'python.exe'
+    if not exe.is_file():
+        return blocked('BASE_PYTHON_MISSING','host')
+    try:
+        proc=subprocess.run([str(exe),'-I','-S',str(Path(__file__).resolve()),
+                             mode,str(folder),str(timeout)],capture_output=True,
+                             stdin=subprocess.DEVNULL,timeout=timeout+30)
+        if proc.returncode:raise ValueError(proc.stderr[-800:].decode('utf8','replace'))
+        data=json.loads(proc.stdout)
+        if not isinstance(data,dict) or data.get('status') not in ('PASS','BLOCKED'):
+            raise ValueError('Invalid worker response')
+        return dict(data,host_python='base')
+    except (OSError,ValueError,subprocess.SubprocessError) as exc:
+        return blocked('BASE_WORKER_FAILED','host',message=str(exc))
+
+
+if __name__=='__main__':
+    mode,root,seconds=sys.argv[1:]
+    if mode not in ('probe','finalize','edit') or not sys.flags.isolated or not sys.flags.no_site:
+        raise SystemExit(2)
+    folder=Path(root)
+    print(json.dumps(_invoke(mode,folder/'roundtrip.docx',folder,int(seconds))))

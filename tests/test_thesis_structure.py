@@ -110,4 +110,20 @@ class StructureV2(unittest.TestCase):
         ole=[n for n in x if n.startswith('word/embeddings/')];self.assertEqual(len(ole),1);self.assertTrue(all(x[n]==y[n] for n in ole))
         self.assertTrue(released_math.validate_docx(out,1));self.assertEqual(r['cross_reference_audit']['status'],'PASS')
 
+
+    def test_toc_and_body_regressions(self):
+        from paperfit.word_desktop import roundtrip_issues
+        _,_,out,_=self.build()
+        d=Document(out)
+        rows=[p for p in d.paragraphs if p.style.name.lower().startswith('toc ') and p.text]
+        self.assertTrue(rows)
+        for row in rows:row.add_run('\t2')
+        cached=self.root/'cached.docx'
+        d.save(cached)
+        self.assertEqual(roundtrip_issues(out,cached,1),[])
+        rows[1].text='原理\t2'
+        level=d.part.numbering_part.element.findall(sx.q('abstractNum'))[-1].findall(sx.q('lvl'))[1]
+        sx.child(level,'numFmt').set(sx.q('val'),'none')
+        d.save(cached)
+        self.assertEqual(roundtrip_issues(out,cached,1),['HEADING_NUMBERING_CHANGED','TOC_LABEL_CHANGED'])
 if __name__=='__main__':unittest.main()

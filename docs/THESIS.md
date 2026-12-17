@@ -162,4 +162,15 @@ Word 更新与桌面验收：用户自行退出所有 Word 后，在固定 launc
 另存重开仍须独立验收。错误保留 phase、HRESULT、消息，不改系统设置，
 不终止 Word 进程。源码仓库有更完整的 WORD_DESKTOP_DEV14.md。
 
-- dev15 Word 自动化只在用户确认已退出 Word 后运行。遇到 WORD_DIALOG、WORD_TIMEOUT、WORD_TEMP_UNUSABLE 或宿主限制时保留原始错误、阶段耗时和清理状态，停止本次调用。不得申请执行策略例外、结束 Word、修改 ACL 或重复请求同一权限。仅将实际 Word 更新并重开的副本标记为自动化通过，视觉和插入编辑需另外核验。
+- dev17 Word 自动化只在用户确认已退出 Word 后运行。遇到 WORD_DIALOG、WORD_TIMEOUT、WORD_TEMP_UNUSABLE 或宿主限制时保留原始错误、阶段耗时和清理状态，停止本次调用。不得申请执行策略例外、结束 Word、修改 ACL 或重复请求同一权限。定稿时核对编号与目录。验收原生多级标题时，在 word-finalize 命令追加 `--check-edit`，仅在临时副本插入二级标题，检查编号、目录、重开并丢弃测试副本。仅 edit_insertion=PASS 可报告插入通过。视觉另验。引擎内部使用同一安装的基础 Python 隔离运行 Word 工作进程，Agent 仍只调用固定 launcher。
+
+### dev17 桌面验收
+
+固定入口支持 `word-finalize INPUT.docx --out NEW.docx --confirm-idle --check-edit`。
+适用于有一个自动目录和原生二级标题的样稿。将新标题插到第一处编号二级标题后，
+在独立临时副本检查列表标签变化、目录更新、保存重开。该标题不会写入交付稿。
+Word 退出后最多再观察约 15 秒，发现进程已退出即继续。
+受管环境负责输入检查、生成和发布。Windows 虚拟环境使用所属 Python 安装的
+基础解释器运行隔离的桌面工作进程，不安装第三方包或修改执行策略。
+遇到 WORD_LAYOUT_CHANGED 时检查 issues 中的标题列表、目录文字和页码，
+从语义稿重新构建。旧版已丢失编号的 Word 输出不适合作为修复基准。

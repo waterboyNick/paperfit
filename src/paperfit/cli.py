@@ -241,6 +241,7 @@ def parser():
     w.add_argument("source",type=Path)
     w.add_argument("--out",required=True,type=Path)
     w.add_argument("--confirm-idle",action="store_true")
+    w.add_argument("--check-edit",action="store_true")
     a=sub.add_parser("audit")
     a.add_argument("source",type=Path)
     return p
@@ -303,7 +304,7 @@ def main(argv=None):
             result=build_document(a.source,a.out,template=a.template,builtin=a.builtin,metadata=a.metadata,csl=a.csl,citation_style=a.citation_style)
         elif a.cmd in ("word-probe","word-finalize"):
             from . import word_desktop
-            result=word_desktop.run("probe",workspace=a.workspace,confirm_idle=a.confirm_idle) if a.cmd=="word-probe" else word_desktop.run("finalize",source=a.source,out=a.out,confirm_idle=a.confirm_idle)
+            result=word_desktop.run("probe",workspace=a.workspace,confirm_idle=a.confirm_idle) if a.cmd=="word-probe" else word_desktop.run("edit" if a.check_edit else "finalize",source=a.source,out=a.out,confirm_idle=a.confirm_idle)
         elif a.cmd=="math":
             result=math_document(a.source,a.out)
         elif a.cmd=="inspect":

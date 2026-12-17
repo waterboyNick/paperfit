@@ -167,11 +167,19 @@ def add_native_numbering(doc, original, spec, scheme):
     n=doc.part.numbering_part.element
     aid=max([int(x.get(Q('abstractNumId'))) for x in n.findall(Q('abstractNum'))]+[-1])+1
     nid=max([int(x.get(Q('numId'))) for x in n.findall(Q('num'))]+[0])+1
-    ab=sx.elt('abstractNum',{'abstractNumId':aid});ab.append(sx.elt('multiLevelType',{'val':'multilevel'}))
+    ab=sx.elt('abstractNum',{'abstractNumId':aid});ab.append(sx.elt('multiLevelType',{'val':'hybridMultilevel'}))
     for i,(fmt,pattern) in enumerate(SCHEMES[scheme]):
         lvl=sx.elt('lvl',{'ilvl':i})
         lvl.append(sx.elt('start',{'val':1}));lvl.append(sx.elt('numFmt',{'val':fmt}))
-        if i:lvl.append(sx.elt('lvlRestart',{'val':i}))
+        # Use the default restart on the preceding level. Bind both directions
+        # so a fresh paragraph using this style participates in the same list.
+        sid=f'AWLearnedUnnumberedHeading{i+1}'
+        style=next((st for st in doc.styles if st.style_id==sid),None)
+        if style is not None:
+            lvl.append(sx.elt('pStyle',{'val':sid}))
+            link=sx.elt('numPr')
+            link.append(sx.elt('numId',{'val':nid}))
+            sx.set_ordered(style.element.get_or_add_pPr(),link)
         lvl.append(sx.elt('suff',{'val':'space'}));lvl.append(sx.elt('lvlText',{'val':pattern}));lvl.append(sx.elt('lvlJc',{'val':'left'}))
         ab.append(lvl)
     first=n.find(Q('num')); n.insert(n.index(first) if first is not None else len(n),ab)
@@ -198,6 +206,8 @@ def numbering_audit(ref, blocks, spec, scheme):
         if label is None:
             if nid is not None:return False
         else:
+            direct=sx.child(sx.child(p,'pPr'),'numPr')
+            if direct is None or sx.val(direct,'numId')!=nid or sx.val(direct,'ilvl')!=str(level-1):return False
             if nid is None or lev!=level-1 or ab is None:return False
             ids.add(nid)
     if len(ids)!=1:return False
@@ -206,5 +216,9 @@ def numbering_audit(ref, blocks, spec, scheme):
     ab=ref.abs.get(ref.num_map[nid]); lvls=ab.findall(Q('lvl'))
     if len(lvls)!=len(SCHEMES[scheme]):return False
     for i,(lvl, (fmt,pattern)) in enumerate(zip(lvls,SCHEMES[scheme])):
-        if lvl.get(Q('ilvl'))!=str(i) or sx.val(lvl,'start')!='1' or sx.val(lvl,'numFmt')!=fmt or sx.val(lvl,'lvlText')!=pattern or sx.val(lvl,'suff')!='space' or sx.val(lvl,'lvlRestart')!=(str(i) if i else None):return False
+        sid=f'AWLearnedUnnumberedHeading{i+1}'
+        if sid in ref.st:
+            link=sx.child(sx.child(ref.st[sid],'pPr'),'numPr')
+            if sx.val(lvl,'pStyle')!=sid or sx.val(link,'numId')!=nid:return False
+        if lvl.get(Q('ilvl'))!=str(i) or sx.val(lvl,'start')!='1' or sx.val(lvl,'numFmt')!=fmt or sx.val(lvl,'lvlText')!=pattern or sx.val(lvl,'suff')!='space' or sx.val(lvl,'lvlRestart') is not None:return False
     return True
