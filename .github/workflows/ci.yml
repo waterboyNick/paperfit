@@ -1,0 +1,68 @@
+name: PaperFit regression
+on:
+  pull_request:
+  push:
+    branches: [main, "dev/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  text-and-layout:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pandoc
+      - run: python -m pip install .
+      - run: python -m compileall -q src tests
+      - run: python -c "import importlib.util; assert importlib.util.find_spec('academic_mathtype') is None"
+      - run: python -m unittest discover -s tests -v
+      - run: paperfit doctor
+      - run: paperfit self-test
+  windows-first-use:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision a clean user runtime and reuse it
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'pf-fresh'
+          $env:LOCALAPPDATA = Join-Path $root 'local'
+          $env:ProgramFiles = Join-Path $root 'empty'
+          $project = Join-Path $root '中文 project'
+          New-Item -Type Directory -Force -Path $env:LOCALAPPDATA,$project | Out-Null
+          $first = & ./Install.ps1 -Workspace $project | ConvertFrom-Json
+          if ($first.action -ne 'INSTALLED' -or $first.sample_build_audit -ne 'PASS') { throw 'First use failed' }
+          $second = & ./Install.ps1 -Workspace $project | ConvertFrom-Json
+          if ($second.action -ne 'REUSED' -or $first.argv[0] -ne $second.argv[0]) { throw 'Runtime was not reused' }
+          if (!(Test-Path -LiteralPath "$project/.dsh/skills/paperfit/SKILL.md")) { throw 'Skill not registered' }
+  native-mathtype:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y texlive-latex-base texlive-latex-recommended texlive-fonts-recommended dvipng
+      - run: python -m pip install ".[math]"
+      - run: python -c "from paperfit.released_math import require_backend; assert require_backend().__version__ == '1.1.0'"
+      - run: python -m unittest discover -s tests -v
+      - run: paperfit doctor --math
+      - run: paperfit self-test --math

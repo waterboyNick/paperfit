@@ -1,0 +1,6 @@
+[
+{"id":"book","type":"book","title":"文献排版测试","author":[{"literal":"示例作者"}],"issued":{"date-parts":[[2024]]},"publisher":"示例出版社","publisher-place":"北京","language":"zh-CN"},
+{"id":"journal","type":"article-journal","title":"引文格式测试","author":[{"literal":"示例甲"},{"literal":"示例乙"},{"literal":"示例丙"},{"literal":"示例丁"}],"issued":{"date-parts":[[2025]]},"container-title":"示例期刊","volume":"10","issue":"2","page":"12-20","language":"zh-CN"},
+{"id":"eng","type":"book","title":"Synthetic Reading Study","author":[{"given":"John","family":"Sample"}],"issued":{"date-parts":[[2020]]},"publisher":"Example Press","publisher-place":"London","language":"en"},
+{"id":"thesis","type":"thesis","title":"合成毕业论文测试","author":[{"literal":"示例学生"}],"issued":{"date-parts":[[2023]]},"publisher":"示例大学","publisher-place":"大连","language":"zh-CN"}
+]

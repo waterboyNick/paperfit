@@ -1,0 +1,17 @@
+[
+  {
+    "id": "q1",
+    "label": "Quadratic",
+    "latex": "x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}"
+  },
+  {
+    "id": "q2",
+    "label": "Matrix",
+    "latex": "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}"
+  },
+  {
+    "id": "q3",
+    "label": "Sum",
+    "latex": "\\sum_{i=1}^{n}{a_i}"
+  }
+]

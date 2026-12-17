@@ -1,0 +1,55 @@
+{
+  "schema_version": "2.0",
+  "profile": "CN_REPORT",
+  "title": "校园阅读活动报告（合成示例）",
+  "blocks": [
+    {
+      "type": "paragraph",
+      "style": "abstract",
+      "content": "摘要：本文是用于检查排版的合成示例，不包含真实调查结论。"
+    },
+    {
+      "type": "paragraph",
+      "style": "keywords",
+      "content": "关键词：阅读；排版测试"
+    },
+    {
+      "type": "heading",
+      "level": 1,
+      "text": "1 活动概述"
+    },
+    {
+      "type": "paragraph",
+      "content": "本段用于演示中文报告的正文排版、首行缩进和行距。这里提供足够长的测试文本，以便模板学习程序识别正文格式。所有数字均为演示数据。"
+    },
+    {
+      "type": "table",
+      "id": "tab_demo",
+      "caption": "示例数据",
+      "rows": [
+        [
+          "类别",
+          "演示数值"
+        ],
+        [
+          "甲",
+          "10"
+        ],
+        [
+          "乙",
+          "20"
+        ]
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        "如表",
+        {
+          "ref": "tab_demo"
+        },
+        "所示，表内数据仅供排版测试。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,176 @@
+# 毕业论文组装与国标引文（0.1.0.dev9）
+
+这是中文毕业论文的开发版。dev6 新增经角色核对的三节论文版式学习，支持分别复用封面、前置页与正文的有限格式。复杂学校专属封面、声明、动态章级页眉、目录选项和任意多节迁移仍需研究。只使用用户给出的内容；不补写作者、学号、导师、调查数据或参考文献。普通代表节模板应用正文；三节模板另外应用已学习的前置页及简单页眉页脚格式。
+
+## 生成新稿
+
+在现有 schema 2.0 的文稿 JSON 中增加 `thesis` 对象；`blocks` 仍是正文。参见 `examples/thesis.json`（合成示例）。支持字段：
+
+- `cover`（必需）：`institution`（可选），`label`（可选，缺省毕业论文），`fields`（可选，按顺序提供 label/value 对象）；根对象 `title` 用于封面题目。
+- `abstract`、`abstract_en`（可选）：`paragraphs` 非空字符串数组，可加 `keywords` 字符串数组。不重复放入正文 blocks；不自动翻译或补写。
+- `toc`（可选布尔值，默认 true）：原生 TOC 域，覆盖正文一级至三级标题及实际参考文献、致谢。缓存保留实际标题，未运行分页时不虚构页码。
+- `body_header`（可选）：用户提供的正文页眉文字。
+- `acknowledgements`（可选）：致谢段落字符串数组，在正文参考文献之后另页输出。
+
+```sh
+paperfit build examples/thesis.json --builtin --metadata examples/thesis_references.json --citation-style gbt7714-2025 --out thesis.docx
+```
+
+如需学习的正文样式，替换 `--builtin` 为 `--template NAME`。前三节分别为封面（无页码）、前置页（罗马数字 I 开始）、正文（阿拉伯数字 1 开始），使用独立页眉、页脚。生成时先完成正文、图表、引用与原生公式，再组装。原始正文 XML 除迁移至封面的标题外保持规范化比较一致；原有 OLE、图片等包部件、非页眉页脚关系和核心元数据保持不变。生成后重新执行交叉引用与原生公式验证。封面长度、实际分页、字体替换仍需目视检查；本功能仅适用于新生成的单栏正文，不能用作任意多节既有论文合并工具。
+
+### 目录刷新
+
+`thesis.toc_state=UPDATE_REQUIRED` 表示原生 TOC 域和标题缓存已生成，实际页码尚未刷新。Word 可能按 updateFields 设置提示刷新；若未自动更新，可在 Word 中选中目录右键「更新域」并选择更新整个目录。不得将未刷新缓存称作最终目录。开发测试在独立 LibreOffice 实例中真实刷新目录，并读取实际页码；不将重保存的文件用于替换原生 MathType 文档。该过程暂不作为生产依赖。Word 实机更新及保存回归仍待验收。
+
+## GB/T 7714
+
+国家标准 GB/T 7714—2025 已于 2026-07-01 实施并代替 2015 版（https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=C6CE52E55AC09B9C79A20AEA77CEDD14）。学校可能仍明确要求旧版。Agent 依学校要求选择 `gbt7714-2015` 或 `gbt7714-2025`；不擅自切换，不推断作者年份或 DOI。两种命名样式使用固定上游 CSL 社区实现、原始 CC BY-SA 3.0 授权和哈希校验（见 `src/paperfit/styles/NOTICE.md`）。不是国家标准符合性认证。
+
+命令需要本地可运行的 Pandoc citeproc、用户提供的 BibTeX 或 CSL JSON，以及正文稳定 cite 键。首次出现排序、连续组折叠、上标与文末标签一致性由程序检查。参考文献源信息必须由用户确认。自定义受支持 CSL 用 `--csl FILE`，不能与 `--citation-style` 同时指定。仅支持首次出现顺序、方括号数字编号（统一上标或基线）；著者—年份制、注释制、引文定位页码、缺失元数据自动补齐及 Zotero 动态字段不在本轮范围。2025 样式的部分新文献类型尚未全面验收。
+
+## 三节版式学习（dev7）
+
+### Agent 调用流程
+
+~~~sh
+paperfit template thesis-inspect reference.docx > review.json
+# Agent 按 reference.docx 的实际内容核对 role_samples 与段落索引，确认后将 review_status 改为 APPROVED。
+paperfit template thesis-learn reference.docx --name my-thesis --review review.json
+paperfit template default my-thesis
+paperfit build manuscript.json --template my-thesis --out new-thesis.docx
+~~~
+
+生成稿必须使用正常的 thesis 对象及真实新稿内容。未提供 thesis 对象时，只应用已学习的正文 profile；已有 Word 的 reformat 仍为原有保守重排功能，不整篇替换多节版式。普通用户无需手写 JSON 或命令，Agent 负责核对映射；遇到歧义向用户确认。review.json 中的短文本预览只留在用户授权工作区，不上传，不作为已学习模板的一部分。保留 source_sha256，不得将未审阅的建议直接冒充已确认映射。role_samples 的索引为从0开始的 inspect 返回的封面/前置页非空段落编号（包括受支持目录控件中的普通段落；字段表按单独审阅处理）；角色和节必须对应，每个角色可选一个或多个一致的代表段落。不同格式的样本不要强行平均。模板重名不覆盖。
+
+### 当前可学习的范围
+
+- 三个连续的下一页分节，按封面、前置页（双语摘要、目录）、正文排列；纵向、单栏。独立页面宽高及七项边距。封面题目、学校/类型/字段，双语摘要的标题、正文、关键词，目录标题及 TOC 1–3 文字样式；可学习有限字体、字号、段距、缩进、行距、对齐及统一强调样式。
+- 仅支持单段默认页眉页脚，前置页/正文分别使用独立的单 PAGE 域页脚，页码从1开始。前置页允许大写或小写罗马数字及十进制；正文十进制。正文页眉由用户提供新内容。参考页眉与作者内容不复制。目录沿用生成器的1–3级原生 TOC、点引导符和页面刷新规则，调整页码制表位；不宣称学习全部目录域选项。
+- 正文仍由代表节引擎先完成，组装后只调整前置页、封面和简单页眉页脚格式。非正文/样式/页眉页脚部件逐字节核验，正文块 XML 保持不变，最终再次检查原生公式及交叉引用。未映射的角色使用现有通用格式并在 generic_roles、unmapped_front_paragraphs 及 reference_warnings 中报告。已保存的模板只包括格式参数、统计/范围及哈希，不保留参考正文、段落预览、原作者、原页眉文字、图像或学校标志。字体名是排版参数。
+
+### 已知限制
+
+支持范围内的双列字段表和目录控件见下节。仍不支持复杂封面表格、学校标志、其他内容控件、首页特殊页眉、奇偶页不同页眉、动态正文页眉、多栏、多于或少于三节、特殊页码起始值及复杂字符级格式的参考稿。空白段落组成的精确封面布局、声明页、特殊版心及全部目录参数没有复刻；遇到不支持的结构需明确提示，改用代表节或在用户授权下人工排版。实际校规符合性、桌面 Word/MathType 编辑与刷新、真实学校模板和 Harness 尚未验收。不要将生成状态 PASS 解释为学校格式认证。
+
+## 双列封面字段表与 Word 目录控件（dev7）
+
+- `template thesis-inspect` 额外返回 `cover_table_review`（若无字段表则为 null）及 `native_toc_control`。表格审阅包括真实列宽、对齐与显式边框和各行短预览。审阅文件只留在本地，核对确为左列字段标签、右列填写值后将该对象的 `approved` 设为 true；不得改写 geometry 或自动批准含义不明的表格。总审阅状态与原件哈希仍须满足原有要求。封面普通字段段落与字段表不能混合迁移。
+- 仅支持一个位于封面标题等普通段落之后的双列表，1–10 个参考行，每格一个普通段落、无合并和域、明确一致的 dxa 列宽，同列样式一致。学习固定列宽、左右或居中对齐、支持的显式单线/无边框和两列文字排版。隐式表格样式、行高和单元格边距不迁移；缺失边框用无边框重建，并报告限制。浮动表、特殊单元格及过宽表格会被拒绝。
+- `build` 读取新稿自身的 `thesis.cover.fields`；每个 label/value 对成为一行，行数可随新稿的字段变化。重建前对比已生成的新稿字段文本，防止覆盖错误内容。字段为空时不插入表。模板不保存参考表格标签和值、校徽、任何参考稿私人内容或原始表格 XML。参考表的字号与列宽可以复用，学校具体必填字段和封面准确性仍须用户核对。
+- 前置页支持一个标记为 Table of Contents/目录 且包含 TOC 域的简单块级内容控件。只从内部普通段落学习已观察的 TOC 1–3 等样式；不迁移源控件、旧目录项、旧页码缓存或全部目录域选项。新稿仍生成独立原生 TOC，需更新整个目录。其他内容控件、复杂嵌套、修订及嵌入对象拒绝学习。
+- 当前仅改变新生成论文的封面与前置页版式，不把该路径用于整本已有 Word 的重排。最终报告含 cover_table 状态与 reference_warnings；原正文、原生公式载荷、交叉引用按现有保护规则验收。
+
+## 先做兼容性诊断（dev8）
+
+推荐先执行 `paperfit template diagnose REFERENCE.docx`，不用先猜参考稿的结构。诊断实际运行已支持三节的建议映射预检、各节的代表格式提取与基本页宽/编号检查，但不批准或保存任何模板。若三节路径阻塞，可按真实内容选择候选正文节；对于直接格式化的标题和短正文，可使用独立的样本确认流程。详见 [模板诊断](TEMPLATE_DIAGNOSIS.md)。原有三节学习流程与审阅门禁不变。
+
+## dev9 跨节文字角色
+
+`roles-learn` 生成普通命名格式 profile，先应用于生成的单节正文。三节论文组装仍使用通用封面和前置页（除非采用另一个已支持的三节模板）；跨节角色学习不等于完整学校前置页迁移。标题、摘要和关键词的普通报告角色不自动变成三节前置页专用样式。正文支持第四级标题，通用目录的原生域和初始标题缓存仍严格限制1–3级，第四级标题保留在正文。原生目录刷新、Word 实机、完整四级编号迁移尚未验收。参见 TEMPLATE_DIAGNOSIS.md。
+
+## Reviewed thesis composition plan
+
+Use `template roles-inspect` and `template roles-learn` to learn a reviewed body-only role template. Then use `template thesis-plan REFERENCE --base BODY_TEMPLATE --name THESIS_TEMPLATE --review REVIEW.json`. This review uses `paperfit-thesis-plan/1`, the reference SHA-256, `review_status: APPROVED`, selected one-based source `sections` (`cover`, `front`, `body`), `body_title`, `reference_new_page`, and `styles` with all 23 roles from `paperfit.thesis_plan.ROLES`. Each role has `values` (typed rules from `role_learning.RULE_FIELDS`) and `evidence` mapping each property to `rule`, `sample`, or `default`. Use the actual source and written requirements to review values. Defaults must be disclosed; a passed plan audit is not school certification.
+
+Build with the named plan and a manuscript containing the `thesis` object. Optional `thesis.declarations` and `thesis.appendices` contain objects with `title` and `paragraphs`; declaration content must come from the user or be clearly marked as a synthetic benchmark. The plan independently formats the cover, declaration, bilingual abstracts, keywords, TOC, bibliography heading, appendices, acknowledgements, headers and footers. The engine preserves the existing native equation and cross-reference checks. It checks the output plan's properties before publication. No source logo, signed declaration, or school-specific page is copied. Only three output section zones, top-level TOC 1–3, and printed heading prefixes are supported here. Grid definition is retained with snapping disabled. The native TOC requires an actual field update. Existing unplanned report and thesis flows remain available. Do not overwrite a saved template; plan templates carry a distinct nested composition-plan schema and are not accepted by the conservative reformat path.
+
+## dev13：独立分区与原生标题编号（plan/2）
+
+旧 `paperfit-thesis-plan/1` 模板仍按原有三节行为生成，不需要迁移，不改写存量模板。新版以同一原件的 SHA-256 绑定正文模板及经明确核对的结构；使用新模板名。
+
+1. `paperfit template thesis-plan-inspect REF.docx`：只读检查源分节、几何、页码属性、图片数量、表格列宽/合并/边框和实际编号样本。源页码属性或样本索引只是证据，不能自动认定为学校的要求。
+2. `template roles-inspect` → 核对真实正文样本/规则 → `template roles-learn REF.docx --name BODY --review BODY.json`。保留原有角色溯源。若最终标题需要原生编号，文稿标题输入纯文字，不带已打印的章节编号。
+3. 另行构造 plan/2 审阅文件，保存当前原件哈希，全部 23 个原 plan 样式项（每项 values/evidence）、body_title、reference_new_page 和明确选择的源节。仅在实际核对后设置 APPROVED。运行 `template thesis-plan REF.docx --base BODY --name NEW --review PLAN.json`。新版模板状态为 REVIEWED_PLAN_VISUAL_REQUIRED。
+
+plan/2 相对于 plan/1 增加以下结构（示例参数仅用于演示；实际值须核对参考稿）：
+
+~~~json
+{
+  "schema": "paperfit-thesis-plan/2",
+  "sections": {"cover": 2, "declaration": 3, "abstract": 4, "abstract_en": 4, "toc": 4, "body": 5},
+  "structure": {
+    "page_numbers": {
+      "cover": {"format":"none","start":null},
+      "declaration": {"format":"none","start":null},
+      "abstract": {"format":"upperRoman","start":1},
+      "abstract_en": {"format":"upperRoman","start":null},
+      "toc": {"format":"upperRoman","start":null},
+      "body": {"format":"decimal","start":1}
+    },
+    "abstract_modes": {"abstract":"separate","abstract_en":"separate"},
+    "heading_numbering": "chinese4",
+    "cover_table": null
+  }
+}
+~~~
+
+该片段不含必需的 source_sha256、review_status、styles、body_title、reference_new_page；不能直接作为批准文件。六个逻辑区按实际稿件启用，未提供的声明/中文摘要/英文摘要/目录不会制造空分节。每区由实际源节提供页面几何。前置页使用独立下一页分节，格式可为 none、decimal、upperRoman、lowerRoman；start=null 表示连续同种页码（未编号区不能带起始值，编号首次出现或格式变化必须明确重启）。页脚 PAGE 是原生域，无人计算的缓存为空；最终页码需要 Word 更新。独立页眉、页脚及 section geometry 均需检查。暂不支持任意连页布局、正文任意分节、混合单双栏、首页与奇偶页独立页眉。
+
+- abstract_modes: separate 为独立标题，bracket_inline 为 `[摘要] ` / `[Abstract] ` 行内标签；对应 heading 角色只在行内使用其字符属性，不套用独立标题段落属性。关键词行标签保持加粗、值不加粗，行内模式用方括号标签。
+- optional structure.abstract_metadata_styles: 可提供 abstract_title / abstract_meta / abstract_en_title / abstract_en_meta，各自仍为 values/evidence 格式。对应稿件 thesis.abstract 或 abstract_en 可提供 title（字符串）、metadata（最多6条字符串）。只有对应角色经核对后才允许生成，缺少角色明确拒绝。使用新稿提供的题名、作者/专业/导师等信息，不从参考文本填入。
+- heading_numbering: printed 保持输入；decimal3 为 1 / 1.1 / 1.1.1，第四级不自动编号；decimal4 共四级；chinese4 为 一、 / （一） / 1. / （1）。不导入源 list ID。编号方案由经确认的规范选择，自动按层级递增与下级重置。新鲜独立 Word 多级列表仅作用于生成的正文标题；已带静态前缀的数字标题应先明确改为语义标题，不能由引擎猜测并剥除。参考文献、附录、致谢不进入章编号。TOC 仍1–3级；真实标题缓存包含计算的章编号，不虚构页码。Word 更新目录及插入/删除标题后的自动重排需实机验证。
+- cover_table 可为 null（普通字段段落），或包含 geometry（widths 两列 twips、alignment、显式 borders，同 dev7 的受限表格边框定义）、value_rule（none 或 bottom_line）、label_style/value_style（各自 values/evidence）。仅允许普通双列标签/输入值表，逐行重建，不拷贝表格内容。bottom_line 在值列单元格生成原生底边线，可支持常见填写线。封面日期可作为新稿 thesis.cover.date 独立输入；不会自动复制图片、校徽、签名、复杂边框或正式声明。检查实际列宽、文稿字段值、格式、边框和行数。复杂学校封面仍需人工核对。
+- 实际构建对新分区、页码重启/续排、PAGE 域、行内字符属性、覆盖角色数量、表格、独立原生编号和初始 TOC 标题缓存进行检查。正文 XML 除有意设置的参考文献标题与新原生编号外保持一致；既有编号定义、非目标文档部件及原生公式载荷保护。报告中列出兜底属性。图片/公式使用自动行高，正文固定行距保持。
+- 建议使用明确的模板名称构建，不切换已有默认。旧 dev11 无法认识新 plan 模板；正式维护器当前默认模板的合成报告探针也不支持必须 thesis 的 plan 默认模板。Windows 回退验收前仅在隔离测试区学习新 plan；若必须回退且新版模板已写入真实库，维护器应安全阻塞，不能删除或改写用户模板来强行回退。
+
+所有校规、视觉、Word 域刷新及桌面编辑仍需分层验收。见 [Windows 验收流程](WINDOWS_ACCEPTANCE_DEV13.md)。
+
+## dev14：封面块映射与实际 Word 验收
+
+`paperfit-thesis-plan/2` 可选 `structure.cover_layout`。使用
+`template thesis-plan-inspect` 的 `cover_block_inventory` 核对真实封面页，
+尤其是校名/校徽图片、题目、全部字段、日期、空白间距与非正文批注。
+在含多套表单的源节，人工选择实际论文封面连续块范围；其他表单单独说明，
+不能声称全部迁移。以下为独立合成示例：
+
+```json
+{
+  "source_range": [0, 6],
+  "field_labels": ["学院", "专业", "姓名", "学号", "年级", "导师"],
+  "slots": [
+    {"kind":"image","blocks":[0],"key":"logo","width_pt":100,"height_pt":50},
+    {"kind":"label","blocks":[1]},
+    {"kind":"gap","blocks":[2],"height_pt":20},
+    {"kind":"title","blocks":[3]},
+    {"kind":"fields","blocks":[4]},
+    {"kind":"date","blocks":[5]},
+    {"kind":"omit","blocks":[6],"reason":"section boundary recreated"}
+  ]
+}
+```
+
+范围内每个块必须按顺序映射一次。fields 必须与原表首列或字段段落的标签
+逐项一致；文本、空白、单张图片及明确原因的省略分别标注。gap 的行高采用
+人工核对值，未自动学习整页垂直几何。图片不会从原稿自动导入模板；
+用户明确授权且单独提供 PNG/JPEG 文件后，稿件
+`thesis.cover.images` 显式填入相对于稿件的路径，如
+`{"logo":"assets/logo.png"}`。不复制签名、私人文稿内容或未经授权图形。
+缺字段、缺图片或顺序不符即拒绝生成。构建检查实际图形尺寸、数据摘要、
+完整块序列与原始正文关系。
+
+将低于字号的精确行高转换为最小行高，变化列在
+`plan_audit.line_spacing_adjustments`；实际 DOCX 的
+`audit.layout_risk_audit` 会拒绝简单的字号/精确行高冲突。
+该检查覆盖主文档中的直接文字 run，不能证明实际分页或视觉质量。
+Word 更新与桌面验收：用户自行退出所有 Word 后，在固定 launcher 后追加
+`word-probe --workspace WORKSPACE --confirm-idle`，实际新建、保存、关闭、重开。
+先用户交互式会话测试，再 Harness 测试；仅交互式通过时进一步诊断 Harness
+进程会话/权限隔离，不归因于 Word 安装损坏。probe 通过后执行
+`word-finalize INPUT.docx --out NEW.docx --confirm-idle`，对纯文字及静态图形、
+受限安全域的 DOCX 副本更新域及目录页码、保存重开并验证内容。
+仅实测成功可认定 Word 自动化通过；视觉检查与插入新标题后更新目录、
+另存重开仍须独立验收。错误保留 phase、HRESULT、消息，不改系统设置，
+不终止 Word 进程。源码仓库有更完整的 WORD_DESKTOP_DEV14.md。
+
+- dev17 Word 自动化只在用户确认已退出 Word 后运行。遇到 WORD_DIALOG、WORD_TIMEOUT、WORD_TEMP_UNUSABLE 或宿主限制时保留原始错误、阶段耗时和清理状态，停止本次调用。不得申请执行策略例外、结束 Word、修改 ACL 或重复请求同一权限。定稿时核对编号与目录。验收原生多级标题时，在 word-finalize 命令追加 `--check-edit`，仅在临时副本插入二级标题，检查编号、目录、重开并丢弃测试副本。仅 edit_insertion=PASS 可报告插入通过。视觉另验。引擎内部使用同一安装的基础 Python 隔离运行 Word 工作进程，Agent 仍只调用固定 launcher。
+
+### dev17 桌面验收
+
+固定入口支持 `word-finalize INPUT.docx --out NEW.docx --confirm-idle --check-edit`。
+适用于有一个自动目录和原生二级标题的样稿。将新标题插到第一处编号二级标题后，
+在独立临时副本检查列表标签变化、目录更新、保存重开。该标题不会写入交付稿。
+Word 退出后最多再观察约 15 秒，发现进程已退出即继续。
+受管环境负责输入检查、生成和发布。Windows 虚拟环境使用所属 Python 安装的
+基础解释器运行隔离的桌面工作进程，不安装第三方包或修改执行策略。
+遇到 WORD_LAYOUT_CHANGED 时检查 issues 中的标题列表、目录文字和页码，
+从语义稿重新构建。旧版已丢失编号的 Word 输出不适合作为修复基准。
