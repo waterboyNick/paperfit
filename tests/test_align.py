@@ -118,3 +118,74 @@ class Alignment(unittest.TestCase):
         _,pages=a.render(self.root/'edit.docx',self.root)
         self.assertIn('1.1inserted',pages[-1])
         self.assertIn('1.2coast',pages[-1])
+
+    def test_passive_reference_never_renders_objects(self):
+        from unittest.mock import patch
+        from zipfile import ZipFile
+        self.example('page')
+        with ZipFile(self.reference,'a') as z:
+            z.writestr('word/embeddings/oleObject1.bin',b'NEVER_COPY')
+        before=self.reference.read_bytes()
+        with patch.object(a,'render',side_effect=RuntimeError('candidate only')) as render:
+            with self.assertRaisesRegex(RuntimeError,'candidate only'):
+                a.align(self.reference,self.source,self.out,preview=True)
+            self.assertEqual(render.call_args.args[0].name,'candidate.docx')
+        result=a.align(self.reference,self.source,self.out)
+        self.assertEqual(result['reference_mode'],'XML_ONLY')
+        self.assertEqual(before,self.reference.read_bytes())
+        with ZipFile(self.out) as z:
+            self.assertFalse(any('embeddings/' in n for n in z.namelist()))
+        with self.assertRaisesRegex(ValueError,'embedded'):
+            a.align(self.source,self.reference,self.root/'forbidden.docx')
+
+    def test_annotations_and_sdt(self):
+        r=Document()
+        r.add_paragraph('摘 要（居中）')
+        r.add_page_break()
+        r.add_paragraph('Abstract（bold）：text')
+        r.add_page_break()
+        para=r.add_paragraph('目  录')
+        control=sx.elt('sdt')
+        para._p.addprevious(control)
+        content=sx.elt('sdtContent')
+        control.append(content)
+        content.append(para._p)
+        r.add_paragraph('Private')._p.append(sx.elt('fldSimple',{'instr':'AUTHOR'}))
+        r.save(self.reference)
+        for role,text in zip(('abstract_heading','abstract_en_heading','toc_heading'),('摘要','Abstract','目录')):
+            next(p for p in self.d.paragraphs if p.style.style_id=='PFPlan'+role).text=text
+        self.d.save(self.source)
+        result=a.align(self.reference,self.source,self.out)
+        self.assertEqual(result['front_breaks'],['page','page'])
+        self.assertEqual(result['reference_mode'],'XML_ONLY')
+        self.assertFalse(Document(self.out)._element.xpath('//w:fldSimple'))
+
+    def test_empty_spacers_are_not_page_break_evidence(self):
+        self.example('flow')
+        d=Document(self.reference)
+        for i in range(8):
+            d.paragraphs[1].insert_paragraph_before('')
+        d.save(self.reference)
+        result=a.align(self.reference,self.source,self.out)
+        self.assertTrue(result['review_required'])
+        self.assertEqual(result['front_breaks'][0],'review_spacers')
+
+    def test_macro_reference_still_rejected(self):
+        from zipfile import ZipFile
+        self.example('page')
+        with ZipFile(self.reference,'a') as z:
+            z.writestr('word/vbaProject.bin',b'placeholder')
+        with self.assertRaisesRegex(ValueError,'Macro'):
+            a.align(self.reference,self.source,self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_rendered_annotations_and_wrapped_inline(self):
+        r=Document()
+        r.add_paragraph('摘 要（居中）')
+        r.add_paragraph('[Abstract] abcdefghijklmnopqrstuvwxyz')
+        r.add_paragraph('目录')
+        pages=[['摘要（居中）'],['[abstract]abcdefghi','jklmnopqrstuvwxyz'],['目录']]
+        out=[['summary'],['resume'],['contents']]
+        self.assertEqual(a.compare(r,self.d,pages,out),[(1,1),(2,2),(3,3)])
+        with self.assertRaises(ValueError):
+            a.compare(r,self.d,pages+[pages[1]],out)

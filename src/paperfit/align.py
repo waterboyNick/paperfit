@@ -45,24 +45,96 @@ def boundary(ps, left, right):
     return 'flow'
 
 
-def layout(ref, doc):
-    src, out = ref.paragraphs, doc.paragraphs
-    anchors = []
-    for role in ('abstract_heading', 'abstract_en_heading', 'toc_heading'):
-        targets = [i for i,p in enumerate(out) if p.style.style_id == 'PFPlan'+role]
+def passive_reference(path):
+    """Construct a read-only in-memory view. No OPC relationships are resolved."""
+    from docx.oxml import parse_xml
+    pkg = sx.package(path)
+    view = Document()
+    for name, target in [('document',view._element),('styles',view.styles.element)]:
+        raw = pkg.get('word/'+name+'.xml')
+        if not raw and name=='styles':
+            continue
+        tree = sx.xml(raw)
+        check(not tree.getroottree().docinfo.doctype and tree.tag==target.tag,
+              'Unsupported reference XML')
+        # Normalize namespace declarations for python-docx XPath. Never serialize
+        # this view as a deliverable or pass it to a desktop application.
+        node = parse_xml(sx.serial(tree))
+        target[:] = list(node)
+    body = view._element.body
+    check(body is not None,'Missing reference body')
+    for control in list(body.findall(q('sdt'))):
+        content = control.find(q('sdtContent'))
+        if content is not None:
+            for p in list(content.findall(q('p'))):
+                control.addprevious(p)
+        body.remove(control)
+    return view
+
+
+def anchors_for(src, out):
+    found = []
+    roles = [('abstract_heading','摘要'),('abstract_en_heading','abstract'),('toc_heading','目录')]
+    # Entries in a TOC cache and examples in later chapters are not headings.
+    limit = next((i+1 for i,p in enumerate(src) if any(
+        (n.text or '').strip().upper().startswith('TOC ') for n in p._p.iter(q('instrText')))),len(src))
+    field_limit = limit
+    for role, label in reversed(roles):
+        targets = [i for i,p in enumerate(out) if p.style.style_id=='PFPlan'+role]
+        if not targets and role!='toc_heading':
+            targets = [i for i,p in enumerate(out)
+                       if p.style.style_id=='PFPlan'+role.replace('_heading','_body')
+                       and key(p.text).startswith('['+label+']')]
         if not targets:
             continue
-        check(len(targets)==1, 'Ambiguous generated front heading')
+        check(len(targets)==1,'Ambiguous generated front heading')
         j = targets[0]
-        matches = [i for i,p in enumerate(src) if key(p.text)==key(out[j].text) and key(p.text)]
-        check(len(matches)==1, 'Review missing or ambiguous reference heading: '+role)
-        anchors.append((matches[0], j))
-    check(anchors,'No separate front headings available to align')
+        if key(out[j].text) != label and not key(out[j].text).startswith('['+label+']'):
+            check(sum(key(p.text)==key(out[j].text) for p in src[:field_limit])<=1,
+                  'Review ambiguous custom heading: '+role)
+        exact, annotated = [], []
+        for i,p in enumerate(src[:limit]):
+            if p.style.style_id.lower().startswith('toc') and p.style.style_id[-1:].isdigit():
+                continue
+            t=key(p.text)
+            if t and t in (label,key(out[j].text)):
+                exact.append(i)
+            elif re.fullmatch(re.escape(label)+r'[(（][^()（）]{1,100}[)）](?:[:：].*)?',t):
+                annotated.append(i)
+            elif role!='toc_heading' and re.match(r'^(?:\['+label+r'\]|【'+label+r'】|'+label+'[:：])',t):
+                annotated.append(i)
+        matches = exact or annotated
+        check(len(matches)==1,'Review missing or ambiguous reference heading: '+role)
+        limit=matches[0]
+        found.append((limit,j))
+    check(found,'No separate front headings available to align')
+    return found[::-1]
+
+
+def border_copy(edge):
+    """Copy formatting values only, never arbitrary child elements or relationships."""
+    return sx.elt(sx.local(edge.tag),sx.attr(edge,{'val','sz','space','color','shadow','frame'}))
+
+
+def layout(ref, doc):
+    src, out = ref.paragraphs, doc.paragraphs
+    anchors = anchors_for(src,out)
     changes = []
     for (a,i),(b,j) in zip(anchors,anchors[1:]):
         check(a<b and i<j, 'Front heading order differs')
         mode = boundary(src,a,b)
+        if mode=='flow':
+            # Runs of empty paragraphs do not encode a reliable page boundary.
+            # Preserve the planned split until reviewed instead of collapsing it.
+            blanks = 0
+            for p in src[a+1:b]:
+                blanks = 0 if p.text.strip() else blanks+1
+                if blanks>=4:
+                    mode='review_spacers'
+                    break
         changes.append(mode)
+        if mode=='review_spacers':
+            continue
         if mode=='section':
             check(boundary(out,i,j)=='section', 'Expected separate sections')
             continue
@@ -99,7 +171,12 @@ def layout(ref, doc):
     if len(titles)==len(dest)==1 and src.index(titles[0]) < (anchors[0][0] if anchors else 0):
         border = prop(titles[0],'pBdr')
         if border is not None:
-            sx.set_ordered(dest[0]._p.get_or_add_pPr(),deepcopy(border))
+            clean=sx.elt('pBdr')
+            for edge in border:
+                if edge.tag in (q('top'),q('left'),q('bottom'),q('right'),q('between'),q('bar')):
+                    clean.append(border_copy(edge))
+            if len(clean):
+                sx.set_ordered(dest[0]._p.get_or_add_pPr(),clean)
     # Keep a reviewed TOC depth only when it still covers all generated rows.
     def toc_codes(d):
         return [n for n in d._element.iter(q('instrText'))
@@ -197,11 +274,20 @@ def cache(doc, numbers):
             end[0].addprevious(run._r)
 
 
-def compare(doc,source,result):
-    pairs=[]
-    for p in doc.paragraphs:
-        if p.style.style_id in ('PFPlanabstract_heading','PFPlanabstract_en_heading','PFPlantoc_heading'):
-            pairs.append((locate(source,p.text),locate(result,p.text)))
+def locate_front(pages, label):
+    text = key(label)
+    if len(text) <= 16:
+        return locate(pages,label)
+    hits = [i for i,page in enumerate(pages)
+            if any(line.startswith(text[:16]) for line in page)]
+    check(len(hits)==1,'Ambiguous or missing inline heading')
+    return hits[0]
+
+
+def compare(ref,doc,source,result):
+    src,out = ref.paragraphs,doc.paragraphs
+    pairs = [(locate_front(source,src[i].text),locate_front(result,out[j].text))
+             for i,j in anchors_for(src,out)]
     check(len(pairs)>=2, 'Insufficient front headings for visual comparison')
     for (a,b),(c,d) in zip(pairs,pairs[1:]):
         check((a==c)==(b==d), 'Rendered front pagination differs; review overflow')
@@ -244,10 +330,10 @@ def table_style(ref, doc):
         for e in (top,bottom):
             current=borders[0].find(e.tag)
             if current is not None:
-                borders[0].replace(current,deepcopy(e))
+                borders[0].replace(current,border_copy(e))
         for c in t.rows[0].cells:
             for e in c._tc.xpath('./w:tcPr/w:tcBorders/w:bottom'):
-                e.getparent().replace(e,deepcopy(middle))
+                e.getparent().replace(e,border_copy(middle))
             for p in c.paragraphs:
                 for r in p.runs:
                     r._r.get_or_add_rPr().get_or_add_rFonts().set(q('eastAsia'),next(iter(fonts)))
@@ -260,7 +346,7 @@ def contact_sheet(paths, target):
     from PIL import Image, ImageDraw
     from io import BytesIO
     limit=8
-    img=Image.new('RGB',(900,460*min(limit,max(n for pdf,n in paths))),'#e2e6eb')
+    img=Image.new('RGB',(450*len(paths),460*min(limit,max(n for pdf,n in paths))),'#e2e6eb')
     draw=ImageDraw.Draw(img)
     for col,(pdf,n) in enumerate(paths):
         for page in range(1,min(n,limit)+1):
@@ -269,7 +355,7 @@ def contact_sheet(paths, target):
                                 check=True,timeout=30).stdout
             tile=Image.open(BytesIO(data))
             x,y=450*col,460*(page-1)
-            draw.text((x+70,y+10),('Template' if not col else 'Output')+f'   {page} / {n}',fill='#253247')
+            draw.text((x+70,y+10),('Template' if not col and len(paths)>1 else 'Output')+f'   {page} / {n}',fill='#253247')
             img.paste(tile,(x+(450-tile.width)//2,y+32))
     img.save(target)
 
@@ -279,31 +365,45 @@ def align(reference,source,out,scheme='keep',preview=False,sheet=None):
         check(preview and sheet.suffix.lower()=='.png' and not sheet.exists()
               and sheet.parent.resolve()==out.parent.resolve(),'Use a new adjacent PNG with --preview')
     check(out.suffix.lower()=='.docx' and not out.exists(),'New DOCX output required')
-    for path in (source,reference):
-        gate(path)
-    ref,doc=Document(reference),Document(source)
+    gate(source)
+    ref,doc=passive_reference(reference),Document(source)
+    reference_issue=None
+    try:
+        gate(reference)
+    except ValueError as exc:
+        reference_issue=str(exc)
     changed_tables=table_style(ref,doc)
     changes=layout(ref,doc)
     spec=numbering(doc,scheme)
     report=dict(status='PASS',tables_styled=changed_tables,front_breaks=changes,numbering=scheme,desktop_word='NOT_RUN',
                 visual='NOT_RUN',toc='UPDATE_REQUIRED' if rows(doc) else 'NOT_REQUESTED')
+    report.update(review_required='review_spacers' in changes or bool(reference_issue),
+                  reference_mode='XML_ONLY' if reference_issue else 'RENDER_ELIGIBLE',
+                  reference_render_block=reference_issue)
+    if sheet:
+        report['sheet_mode']='OUTPUT_ONLY' if reference_issue else 'SIDE_BY_SIDE'
     with tempfile.TemporaryDirectory(dir=out.parent.resolve()) as td:
         path=Path(td)/'candidate.docx'
         doc.save(path)
         if preview:
-            src_pdf,src_pages=render(reference,td)
+            if not reference_issue:
+                src_pdf,src_pages=render(reference,td)
+            gate(path)
             first_pdf,pages=render(path,td)
             if rows(doc):
                 numbers=page_map(doc,pages)
                 cache(doc,numbers)
                 doc.save(path)
+                gate(path)
                 pdf,final=render(path,td)
                 check(page_map(doc,final)==numbers,'Pagination changed during TOC refresh')
                 report.update(toc='LIBREOFFICE_CACHE',pages=numbers)
             else:
                 pdf,final=first_pdf,pages
-            report.update(
-                          front_pages=compare(doc,src_pages,final),visual='FRONT_PAGINATION_ONLY')
+            if reference_issue:
+                report.update(visual='OUTPUT_ONLY',reference_comparison='NOT_RUN')
+            else:
+                report.update(front_pages=compare(ref,doc,src_pages,final),visual='FRONT_PAGINATION_ONLY')
         gate(path)
         crossref_gate.require_complete(path)
         if spec:
@@ -311,7 +411,10 @@ def align(reference,source,out,scheme='keep',preview=False,sheet=None):
             check(ts.numbering_audit(r,r.ps,spec,scheme),'Native list validation failed')
         if sheet:
             image=Path(td)/'preview.png'
-            contact_sheet([(src_pdf,len(src_pages)),(pdf,len(final))],image)
+            tiles=[(pdf,len(final))]
+            if not reference_issue:
+                tiles.insert(0,(src_pdf,len(src_pages)))
+            contact_sheet(tiles,image)
             os.link(image,sheet)
         os.link(path,out)
     return report
