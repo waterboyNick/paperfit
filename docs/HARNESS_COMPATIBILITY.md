@@ -59,3 +59,20 @@ The changes in this handoff commit are documentation/Skill policy only. No runti
 ## dev3 follow-up — PaperFit runtime implemented, upstream issue remains open
 
 PaperFit now exposes real workspace/output/template-directory probes, scoped work and math cache directories, version/import checks and bounded installer command probe. The actual generation path calls the pinned upstream writer in a normal local subprocess, checks upstream tempfile creation/write/cleanup, validates native structure and recompiled OLE bytes, checks nonblank PNG and records per-formula backend, hashes and geometry. A blocked child cannot publish its staged Word. The source-level Windows mkdir choice inherits the approved parent permissions; Python 3.12.4 changed the special 0o700 semantics (see official [Python documentation](https://docs.python.org/3.12/whatsnew/3.12.html#os)). No ACL changes, bypass, global patches or system process termination. The pinned upstream package is unchanged and still selects its backend by PATH discovery; the active probe detects failures rather than claiming to fix them. Linux simulations of failing TeX, actual MathText matrix rejection, missing package, denied tempfile and worker timeout passed the specified fail-closed checks. Simulated permission errors do not certify the real Windows Harness. See [runtime guide](RUNTIME.md) and [local results](LOCAL_VALIDATION_PHASE3.md). The P0 upstream preview backend and clean Windows install/desktop gates remain open.
+
+## Hybrid assembly when the template contains no written rules
+
+A standalone extraction still needs at least one supported written rule. When
+there are none, run the hybrid assembly pass without --previous. This pass
+can return an empty rows array only with valid, distinct paragraph locations
+for a front matter sample and a body or heading sample. PaperFit records
+NO_WRITTEN_RULES_REVIEW_REQUIRED. Inspect the learned styles and fallback
+roles before use. An empty audit has no measured accuracy.
+
+In semantic assembly the reader unwraps top-level content controls containing
+paragraph section breaks in memory and verifies paragraph order. A section
+may describe its single column explicitly. Multiple columns remain unsupported
+as the representative body layout. A reconstructed landscape cover can borrow
+portrait dimensions from the declaration section or, if shared, the body.
+Check geometry_substitutions before accepting this approximation. This mode
+does not reproduce cover artwork or verify desktop pagination.

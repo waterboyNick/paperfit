@@ -6,6 +6,37 @@ q,check=sx.q,ts.check
 LABELS={'name':'姓名','advisor':'指导教师','id':'学号','college':'学院','major':'专业'}
 
 
+def unwrap_sections(ref):
+    # Only unwrap direct body controls containing section breaks in this in-memory view.
+    body=ref.doc.find(q('body'))
+    count=0
+    for control in list(body.findall(q('sdt'))):
+        content=control.find(q('sdtContent'))
+        if content is None or content.find('w:p/w:pPr/w:sectPr',sx.NS) is None:
+            continue
+        for block in list(content):
+            control.addprevious(block)
+        body.remove(control)
+        count+=1
+    return count
+
+
+def zone_geometry(sections,indices):
+    geometry={}
+    substitutions={}
+    for zone,n in indices.items():
+        section=sections[n-1][0]
+        size=sx.child(section,'pgSz')
+        if zone in ('cover','declaration') and n==indices['cover'] and size is not None and size.get(q('orient'))=='landscape':
+            # Reconstructed text covers need portrait layout. Keep source anchors intact.
+            target=indices['declaration'] if indices['declaration']!=n else indices['body']
+            check(target!=n,'No independent portrait section for landscape cover')
+            section=sections[target-1][0]
+            substitutions[zone]=dict(source=n,used=target,reason='landscape_cover_requires_portrait_review')
+        geometry[zone]=tp.geometry(section)
+    return geometry,substitutions
+
+
 def infer(path,review):
     from . import auto_fit as af
     check(isinstance(review,dict) and 'rows' in review and 'structure' in review,
@@ -13,6 +44,9 @@ def infer(path,review):
     ref,sha=rl.reference(path)
     requirements=written.extract(ref,sha,review=review)
     anchors=review['structure']
+    original=list(ref.doc.iter(q('p')))
+    unwrapped=unwrap_sections(ref)
+    check(original==list(ref.doc.iter(q('p'))),'Control changed paragraph anchors')
     sections=ref.section_blocks()
     section_for={p:i for i,(_,blocks) in enumerate(sections,1)
                  for block in blocks for p in block.iter(q('p'))}
@@ -22,7 +56,7 @@ def infer(path,review):
     body=next((places[k] for k in ('body','heading1','heading2','heading3') if k in places),len(sections))
     indices={z:places.get(z,1 if z in ('cover','declaration') else body) for z in ts.ZONES}
     indices['cover']=places.get('title',places.get('name',1))
-    geometry={z:tp.geometry(sections[n-1][0]) for z,n in indices.items()}
+    geometry,substitutions=zone_geometry(sections,indices)
     profile=ref.extract(body)
     profile.update(numbering=[],source_sha256=sha,source_default_style='Normal',reviewed_role_typography=True)
     styles=af.defaults()
@@ -77,7 +111,9 @@ def infer(path,review):
               geometry=geometry,structure=dict(page_numbers=pages,abstract_modes=dict(abstract='separate',abstract_en='separate'),
                                               heading_numbering=policy['scheme'],cover_table=None))
     tp.validate(plan)
-    report=dict(samples=samples,sections=indices,structure=anchors,written=requirements,story_samples=stories,
+    report=dict(unwrapped_controls=unwrapped,geometry_substitutions=substitutions,
+                scoped_rule_status='REVIEWED' if review['rows'] else 'NO_WRITTEN_RULES_REVIEW_REQUIRED',
+                samples=samples,sections=indices,structure=anchors,written=requirements,story_samples=stories,
                 heading_policy=policy,front_matter={},assembly='semantic_reconstruction',
                 fallback_roles=sorted((set(rl.ROLES)|set(styles))-samples.keys()-stories.keys()),
                 default_policy=['separate abstracts','front Roman','body decimal','reconstructed cover'])

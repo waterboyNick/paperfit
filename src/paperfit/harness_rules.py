@@ -47,13 +47,17 @@ def validated(ref,sha,response):
     """Validate all rows before replacing any scoped prediction."""
     check=w.check
     check(isinstance(response,dict) and {'source_sha256','mode','rows'}<=set(response)<={'source_sha256','mode','rows','structure'}
-          and response['source_sha256']==sha and isinstance(response['rows'],list) and response['rows'],
+          and response['source_sha256']==sha and isinstance(response['rows'],list),
           'Invalid Harness response or template hash')
     mode=response['mode']
     evidence=packet(ref,sha,mode,'structure' in response)['evidence']
     anchors=response.get('structure',{})
     check(isinstance(anchors,dict) and all(k in ANCHORS and isinstance(v,str) and
           v.startswith('d') and v in evidence for k,v in anchors.items()),'Invalid structure evidence')
+    if not response['rows']:
+        front={v for k,v in anchors.items() if k not in ROLES}
+        check(mode=='hybrid' and any(k in ROLES and front-{v} for k,v in anchors.items()),
+              'Empty rules require distinct front and body structure evidence')
     result={}
     for row in response['rows']:
         check(isinstance(row,list) and len(row)==3,'Expected [role, location, fields]')

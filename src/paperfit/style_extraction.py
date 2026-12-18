@@ -219,7 +219,7 @@ class Reference:
                 fmt=val(lvl,'numFmt');pattern=val(lvl,'lvlText','').rstrip()
                 if fmt!='decimal' or not re.fullmatch(r'%[1-3](?:\.%[1-3])*',pattern):continue
                 numbering.append(dict(level=lev,format=fmt,pattern=pattern,indent=props(child(lvl,'pPr'),P_ATTR).get('ind',{}),suffix=val(lvl,'suff','tab')))
-        cols=child(se,'cols');check(cols is None or (cols.get(q('num'),'1')=='1' and not cols.findall(q('col'))),'Selected reference section must be single-column')
+        cols=child(se,'cols');check(cols is None or (cols.get(q('num'),'1')=='1' and len(cols.findall(q('col')))<=1),'Selected reference section must be single-column')
         geometry={tag:attr(child(se,tag),allowed) for tag,allowed in [('pgSz',{'w','h','orient'}),('pgMar',{'top','bottom','left','right','header','footer','gutter'}),('docGrid',{'type','linePitch','charSpace'})] if child(se,tag) is not None}
         check('pgSz' in geometry and 'pgMar' in geometry,'Reference page dimensions or margins unavailable')
         return dict(schema='academic-word-style/0.3',source_sha256=None,source_default_style=self.name(self.default),source_section=section_index,source_section_count=len(sections),geometry=geometry,roles=roles,numbering=numbering,limitations=['No source content or OLE imported.','One selected single-column section; no other section layout or content imported.','Style inference is heuristic; review observed/defined_unused/default_fallback roles.','Complex character-style effects, theme inheritance and table styles are not exhaustively reproduced.'])

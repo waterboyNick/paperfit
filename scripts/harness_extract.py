@@ -32,7 +32,7 @@ def extract(reference,mode,out,assembly=False,previous=None):
     if ('structure' in result)!=assembly:
         raise ValueError('DSH_STRUCTURE_MISMATCH')
     parsed=harness_rules.validated(ref,sha,result)
-    if not parsed:
+    if not parsed and not assembly:
         raise ValueError('NO_SUPPORTED_RULES')
     if sx.digest(reference.read_bytes())!=sha:
         raise ValueError('TEMPLATE_CHANGED')
