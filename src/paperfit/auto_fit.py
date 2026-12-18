@@ -1,0 +1,306 @@
+"""Ephemeral, unreviewed thesis candidates from local structure and typography."""
+import json
+from copy import deepcopy
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from docx import Document
+
+from . import align, role_learning as rl, style_extraction as sx, templates
+from . import thesis_plan as tp, thesis_structure as ts
+
+q, check = sx.q, ts.check
+
+
+def defaults():
+    result = {}
+    for role in tp.ROLES:
+        heading = role.endswith('_heading')
+        size = 15 if heading else 9 if role == 'footer' else 11 if role == 'abstract_en_body' else 12
+        values = dict(east_asia_font='黑体' if heading else '宋体', latin_font='Times New Roman',
+                      font_pt=size, bold=False, align='center' if heading or role=='footer' else 'left',
+                      first_line_chars=0, left_indent_chars=0, right_indent_chars=0,
+                      line_spacing=dict(mode='multiple', value=1.5), before_pt=0, after_pt=18 if heading else 0)
+        result[role] = dict(values=values, evidence=dict.fromkeys(values,'default'))
+    return result
+
+
+def front_style(entry, item):
+    pp, rr = item['p'], item['r']
+    values = dict(east_asia_font=rr['rFonts']['eastAsia'], latin_font=rr['rFonts']['ascii'],
+                  font_pt=int(rr['sz']['val'])/2, bold=rr['b']['val']=='1')
+    if 'jc' in pp:
+        values['align'] = pp['jc'].get('val')
+    spacing = pp.get('spacing',{})
+    for attr in ('before','after'):
+        if attr in spacing:
+            values[attr+'_pt'] = int(spacing[attr])/20
+    if 'line' in spacing and spacing.get('lineRule','auto') in ('auto','exact'):
+        exact = spacing.get('lineRule')=='exact'
+        values['line_spacing'] = dict(mode='exact_pt' if exact else 'multiple',
+                                      value=int(spacing['line'])/(20 if exact else 240))
+    ind = pp.get('ind',{})
+    if 'firstLineChars' in ind:
+        values['first_line_chars'] = int(ind['firstLineChars'])/100
+    elif 'firstLine' in ind:
+        values['first_line_chars'] = round(int(ind['firstLine'])/(20*values['font_pt']),2)
+    for k,v in values.items():
+        proposal = dict(values={**entry['values'],k:v}, evidence={**entry['evidence'],k:'sample'})
+        try:
+            tp.format_role(proposal)
+        except ValueError:
+            continue
+        entry.update(proposal)
+
+
+def heading(ref,p):
+    text = sx.txt(p).strip()
+    if len(text)>80 or re.search(r'[:：].*(?:字号|宋体|黑体|两端)',text):
+        return None
+    m = re.match(r'^(\d+(?:\.\d+){0,2})\s+[^\d]',text)
+    if m:
+        return m[1].count('.')+1
+    m = re.match(r'^(?:[（(][一二三四五六七八九]+[）)])?([一二三四])级标题',text)
+    if m:
+        return '一二三四'.index(m[1])+1
+    return ref.heading_level(p)
+
+
+def select_run(runs,choices,role):
+    """A long font note can dwarf the actual heading. Prefer text before it."""
+    if 'heading' in role:
+        words = []
+        for j in choices:
+            raw = sx.txt(runs[j]).strip()
+            label = re.split(r'[（(](?![一二三四五六七八九]+[）)])',raw,1)[0]
+            if not re.match(r'^空[一二三四0-9]+格',label) and re.search('[A-Za-z一-鿿]',label):
+                words.append((len(label),-j))
+            if label!=raw and words:
+                break
+        if words:
+            return -max(words)[1]
+    return max(choices,key=lambda n:len(sx.txt(runs[n]).strip()))
+
+
+def infer(path,cover_section):
+    ref,sha = rl.reference(path)
+    view = align.passive_reference(path)
+    marker = Document()
+    zones = ('abstract','abstract_en','toc')
+    for role,title in zip(zones,('摘要','Abstract','目录')):
+        marker.styles.add_style('PFPlan'+role+'_heading',1)
+        marker.add_paragraph(title,'PFPlan'+role+'_heading')
+    ps = view.paragraphs
+    starts = [i for i,_ in align.anchors_for(ps,marker.paragraphs)]
+    sections = ref.section_blocks()
+    nodes = {p:(i,j) for i,(_,blocks) in enumerate(sections,1) for j,p in enumerate(blocks)}
+    # Relate the flattened content-control view to original body blocks by section
+    # and ordered text. Never select TOC cache lines as body samples.
+    sections_at = []
+    sec = 1
+    for p in ps:
+        sections_at.append(sec)
+        if p._p.xpath('./w:pPr/w:sectPr'):
+            sec += 1
+    indices = {z:sections_at[i] for z,i in zip(zones,starts)}
+    indices['declaration'] = indices['cover'] = cover_section
+    styles = defaults()
+    positions = {}
+    modes = {}
+    rows = list(rl.rows(ref))
+
+    def pick(p,role):
+        runs = p.findall(q('r'))
+        choices = [j for j,r in enumerate(runs) if rl.simple_run(r)]
+        if not choices:
+            return None
+        j = select_run(runs,choices,role)
+        try:
+            sample_p = deepcopy(p)
+            for mark in list(sample_p):
+                if mark.tag in (q('commentRangeStart'),q('commentRangeEnd')):
+                    sample_p.remove(mark)
+            item,_ = rl.sample(ref,sample_p,dict(runs=[j]),role)
+        except ValueError:
+            return None
+        i,b = nodes[p]
+        positions[role] = dict(section=i,block=b,run=j)
+        return item
+
+    for z,i in zip(zones,starts):
+        label = align.key(ps[i].text)
+        inline = label.startswith(('[','【')) or bool(re.match(r'^(摘要|abstract)(?:[（(].*?[）)])?[:：]',label))
+        if z!='toc':
+            modes[z] = 'bracket_inline' if inline else 'separate'
+        matches = [k for k,(s,b,p) in enumerate(rows) if s==indices[z] and
+                   align.key(''.join(p.xpath('./w:r/w:t/text()',namespaces=sx.NS)))==label]
+        if not matches:
+            continue
+        k = matches[0]
+        if not inline:
+            item = pick(rows[k][2],z+'_heading')
+            if item:
+                front_style(styles[z+'_heading'],item)
+        if z=='toc':
+            continue
+        first = k+int(not inline)
+        for s,b,p in rows[first:first+5]:
+            text = ''.join(p.xpath('./w:r/w:t/text()',namespaces=sx.NS)).strip()
+            if s!=indices[z] or not inline and re.match(r'^(?:关键词|key\s*words|abstract|目录)',text,re.I):
+                break
+            if not inline and (len(text)<4 or re.search(r'^(?:[（(]?空一行|空\d|标题与|上空|下空|author:)',text,re.I)):
+                continue
+            item = pick(p,z+'_body')
+            if item:
+                front_style(styles[z+'_body'],item)
+                break
+
+    toc = starts[-1]
+    floor = indices['toc']
+    # Prefer the next section, but also support a single section with a TOC.
+    if floor<len(sections):
+        floor += 1
+        candidates = [(s,b,p) for s,b,p in rows if s>=floor]
+    else:
+        tail = [p._p for p in ps[toc+1:]]
+        count = sum(1 for p in tail if p.xpath('./w:r/w:br[@w:type="page"]'))
+        threshold = next((k for k,p in enumerate(tail) if p.xpath('.//w:br[@w:type="page"]')),None)
+        if count and threshold is not None:
+            tail = tail[threshold+1:]
+        texts = {align.key(''.join(p.xpath('./w:r/w:t/text()'))) for p in tail}
+        candidates = [(s,b,p) for s,b,p in rows if s==floor and align.key(sx.txt(p)) in texts]
+    samples = {}
+    for s,b,p in candidates:
+        text = sx.txt(p).strip()
+        if re.search(r'[.．…—-]{3,}|^参考文献标注|^论文题目|^（注|^[一二三四]级标题[：:]',text): continue
+        if re.match('^(参考文献|致谢|附录)',align.key(text)) and 'body' in samples:
+            break
+        if ref.name(ref.sid(p)).lower().startswith(('toc','目录')) or '\t' in text or p.find('./'+q('r')+'/'+q('tab')) is not None:
+            continue
+        level = heading(ref,p)
+        if level:
+            role = 'heading'+str(level)
+        elif len(text)>=12 and not re.search('[一二三四]级标题',text) and not re.match(r'^(?:图|表|说明[：:]|正文[：:]|[①-⑨])',text):
+            role = 'body'
+        else:
+            continue
+        if role in samples or role not in rl.ROLES:
+            continue
+        item = pick(p,role)
+        if item:
+            samples[role] = item
+        if {'body','heading1','heading2','heading3'} <= samples.keys():
+            break
+    check('body' in samples,'No reliable body paragraph after TOC')
+    indices['body'] = positions['body']['section']
+    profile = ref.extract(indices['body'])
+    profile.update(roles=samples,numbering=[],source_sha256=sha,source_default_style='Normal')
+    pages = {z:dict(format='upperRoman',start=1 if z=='abstract' else None) for z in zones}
+    pages.update(declaration=dict(format='none',start=None),cover=dict(format='none',start=None),body=dict(format='decimal',start=1))
+    plan = dict(schema=tp.SCHEMA_V2,source_sha256=sha,styles=styles,body_title=False,reference_new_page=False,
+                geometry={z:tp.geometry(sections[i-1][0]) for z,i in indices.items()},
+                structure=dict(page_numbers=pages,abstract_modes=modes,heading_numbering='decimal3',cover_table=None))
+    tp.validate(plan)
+    check(sha==sx.digest(path.read_bytes()),'Reference changed during detection')
+    return dict(name='candidate',schema=templates.PLAN_SCHEMA,profile=profile,thesis_plan=plan,
+                status='EXTRACTED_REVIEW_REQUIRED'), dict(samples=positions,sections=indices,
+                fallback_roles=sorted((set(rl.ROLES)|set(styles))-positions.keys()),
+                default_policy=['decimal3','upperRoman/decimal'])
+
+
+def fit(path,spec,out,values,approved=(),preview=False,sheet=None):
+    from . import auto_cover as cover, cli
+    check(out.suffix.lower()=='.docx' and not out.exists(),'New DOCX output required')
+    if sheet:
+        check(preview and sheet.suffix.lower()=='.png' and not sheet.exists() and
+              sheet.parent.resolve()==out.parent.resolve(),'Use adjacent new PNG with preview')
+    with tempfile.TemporaryDirectory(dir=out.parent.resolve()) as td:
+        root = Path(td)
+        # Freeze the source used for detection, images and pagination.
+        source = root/'reference.docx'
+        source.write_bytes(path.read_bytes())
+        group,sec = cover.region(align.passive_reference(source))
+        item,report = infer(source,sec)
+        templates.atomic_json(templates.path_for('candidate',root),item)
+        raw = root/'built.docx'
+        cli.build_document(spec,raw,template='candidate',root=root)
+        doc = Document(raw)
+        title = next(p.text for p in doc.paragraphs if p.style.style_id=='PFPlancover_title')
+        report['cover'] = cover.insert(doc,group,list(cover.graphics(source,group)),dict(values,title=title),approved)
+        doc.save(raw)
+        report['cover']['spacing_compacted'] = False
+        if preview:
+            align.gate(raw)
+            _,pages = align.render(raw,root)
+            if len(pages)>1 and '摘要' not in ''.join(pages[1]):
+                cover.compact(doc)
+                doc.save(raw)
+                report['cover']['spacing_compacted'] = True
+        final = root/'output.docx'
+        image = root/'preview.png' if sheet else None
+        report.update(align.align(source,raw,final,'keep',preview,image))
+        check(cli.audit_document(final)['status']=='PASS','Final document audit failed')
+        result = Document(final)
+        audit_ref = sx.Reference(final)
+        check(ts.numbering_audit(audit_ref,audit_ref.ps,cli.read_json(spec),'decimal3'),
+              'Native heading list and source manuscript differ')
+        report['native_numbering'] = 'PASS'
+        check(len(result.inline_shapes)>=report['cover']['images'],'Missing approved graphic')
+        check(len([p for p in result.paragraphs if p._p.xpath('./w:pPr/w:numPr/w:numId')])==
+              len([p for p in doc.paragraphs if p._p.xpath('./w:pPr/w:numPr/w:numId')]),'Numbering changed')
+        report.update(review_required=True,source_sha256=item['profile']['source_sha256'],approval='NOT_REVIEWED')
+        if preview:
+            _,pages = align.render(final,root)
+            check(len(pages)>1 and '摘要' in ''.join(pages[1]),'Review outer cover pagination')
+            first = ''.join(pages[0])
+            check(all(align.key(v) in first for v in (title,values['name'],values['advisor'])),
+                  'Cover title, author or advisor not visible on first page')
+            report['cover']['first_page_verified'] = True
+        if sheet:
+            os.link(image,sheet)
+        os.link(final,out)
+        return report
+
+
+def inspect(path,graphics_dir=None):
+    from . import auto_cover as cover
+    group,sec = cover.region(align.passive_reference(path))
+    item,report = infer(path,sec)
+    images = []
+    if graphics_dir:
+        graphics_dir.mkdir(exist_ok=False)
+    for n,h,data in cover.graphics(path,group):
+        record = dict(block=n,sha256=h)
+        if graphics_dir:
+            import io
+            from PIL import Image
+            with Image.open(io.BytesIO(data)) as im:
+                check(im.format in ('PNG','JPEG') and im.width*im.height<=16000000,'Unsupported cover image')
+                im.thumbnail((600,240))
+                thumb = im.convert('RGBA')
+                thumb.info.clear()
+                record['preview'] = h+'.png'
+                with (graphics_dir/record['preview']).open('xb') as fp:
+                    thumb.save(fp,format='PNG')
+        images.append(record)
+    report.update(status='REVIEW_REQUIRED', source_sha256=item['profile']['source_sha256'],
+                  cover_blocks=len(group), graphics=images)
+    return report
+
+
+def run(args):
+    from .auto_cover import KEYS
+    if args.cmd=='auto-inspect':
+        return inspect(args.reference,args.graphics_dir)
+    data = json.loads(args.source.read_text(encoding='utf-8-sig'))
+    metadata = data['thesis']['cover']
+    values = {KEYS[f['label'].strip().rstrip('：:')]:f['value'] for f in metadata.get('fields',[])
+              if f['label'].strip().rstrip('：:') in KEYS}
+    values.update({k:metadata[k] for k in ('institution','date') if k in metadata})
+    if args.fields:
+        extra = json.loads(args.fields.read_text(encoding='utf-8-sig'))
+        check(isinstance(extra,dict),'Expected a cover field dictionary')
+        values.update(extra)
+    return fit(args.reference,args.source,args.out,values,args.approved_image,args.preview,args.sheet)

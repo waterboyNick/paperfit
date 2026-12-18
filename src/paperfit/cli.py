@@ -242,6 +242,17 @@ def parser():
     w.add_argument("--out",required=True,type=Path)
     w.add_argument("--confirm-idle",action="store_true")
     w.add_argument("--check-edit",action="store_true")
+    detect=sub.add_parser("auto-inspect")
+    detect.add_argument("reference",type=Path)
+    detect.add_argument("--graphics-dir",type=Path)
+    fit=sub.add_parser("auto-fit")
+    fit.add_argument("reference",type=Path)
+    fit.add_argument("source",type=Path)
+    fit.add_argument("--fields",type=Path)
+    fit.add_argument("--approved-image",action="append",default=[])
+    fit.add_argument("--out",required=True,type=Path)
+    fit.add_argument("--preview",action="store_true")
+    fit.add_argument("--sheet",type=Path)
     al=sub.add_parser("align")
     al.add_argument("reference",type=Path)
     al.add_argument("source",type=Path)
@@ -260,7 +271,10 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8",errors="backslashreplace")
     a=parser().parse_args(argv)
     try:
-        if a.cmd=="align":
+        if a.cmd in ("auto-fit","auto-inspect"):
+            from . import auto_fit
+            result=auto_fit.run(a)
+        elif a.cmd=="align":
             from .align import align
             result=align(a.reference,a.source,a.out,a.numbering,a.preview,a.sheet)
         elif a.cmd=="doctor":

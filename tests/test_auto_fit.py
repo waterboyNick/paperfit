@@ -1,0 +1,115 @@
+"""Synthetic fixtures only. No school files or cover identities."""
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from docx import Document
+from docx.shared import Pt
+from PIL import Image
+from paperfit import align, auto_cover, auto_fit, cli, style_extraction as sx
+
+
+class AutoFit(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root/'blank.docx'
+        self.out = self.root/'output.docx'
+        self.values = dict(title='NEW TITLE', name='Synthetic A', advisor='Synthetic B')
+
+    def source(self,extra=0):
+        d = Document()
+        for _ in range(extra):
+            d.add_paragraph('REMOVE ME')
+            d.add_section()
+        buf = io.BytesIO()
+        Image.new('RGB',(50,20),'red').save(buf,format='PNG')
+        d.add_picture(buf)
+        d.add_paragraph('本科毕业论文')
+        t = d.add_table(3,2)
+        for row,label in zip(t.rows,('指导老师','论文题目','学生姓名')):
+            row.cells[0].text = label
+            row.cells[1].text = 'PRIVATE'
+        d.add_section()
+        d.add_paragraph('摘要')
+        d.add_paragraph('这是合成摘要内容。')
+        d.add_page_break()
+        d.add_paragraph('Abstract')
+        d.add_paragraph('Text for testing.')
+        d.add_page_break()
+        d.add_paragraph('目录')
+        d.add_section()
+        d.add_heading('1 Overview',1)
+        p = d.add_paragraph('This is synthetic body content for sampling.')
+        p.runs[0].font.name = 'Arial'
+        p.runs[0].font.size = Pt(13)
+        d.save(self.path)
+
+    def test_shifted_cover_and_detection(self):
+        for extra in (0,2):
+            self.source(extra)
+            report = auto_fit.inspect(self.path)
+            self.assertEqual(report['sections']['cover'],1+extra)
+            self.assertEqual(report['samples']['body']['section'],3+extra)
+            self.assertNotIn('PRIVATE',json.dumps(report))
+            self.assertEqual(len(report['graphics']),1)
+
+    def test_image_consent_and_reordered_cells(self):
+        self.source()
+        group,_ = auto_cover.region(align.passive_reference(self.path))
+        assets = list(auto_cover.graphics(self.path,group))
+        for allowed in ([],[assets[0][1]],['unknown']):
+            doc = Document()
+            doc.styles.add_style('PFPlancover_title',1)
+            doc.add_paragraph('OLD','PFPlancover_title')
+            doc.add_section()
+            if allowed==['unknown']:
+                with self.assertRaises(ValueError):
+                    auto_cover.insert(doc,group,assets,self.values,allowed)
+                continue
+            auto_cover.insert(doc,group,assets,self.values,allowed)
+            self.assertEqual(len(doc.inline_shapes),len(allowed))
+            self.assertEqual([r.cells[1].text for r in doc.tables[0].rows],
+                             ['Synthetic B','NEW TITLE','Synthetic A'])
+            self.assertNotIn('PRIVATE',doc._element.xml)
+
+    def test_cli_candidate_and_no_overwrite(self):
+        self.source()
+        src = self.root/'input.json'
+        data = dict(title='New title',blocks=[dict(type='heading',text='Start',level=1),
+                    dict(type='paragraph',content=['Original text.'])],
+                    thesis=dict(cover=dict(institution='示例大学',fields=[
+                        dict(label='姓名',value='Alice'),dict(label='导师',value='Bob')]),
+                        abstract=dict(paragraphs=['新摘要。'],keywords=['测试']),
+                        abstract_en=dict(paragraphs=['Test abstract.'],keywords=['test'])))
+        src.write_text(json.dumps(data),encoding='utf-8')
+        args = cli.parser().parse_args(['auto-fit',str(self.path),str(src),'--out',str(self.out)])
+        before = self.path.read_bytes()
+        result = auto_fit.run(args)
+        self.assertEqual(result['approval'],'NOT_REVIEWED')
+        self.assertEqual(result['cover']['images'],0)
+        self.assertEqual(len(result['cover']['pending_graphics']),1)
+        self.assertEqual(self.path.read_bytes(),before)
+        with self.assertRaises(ValueError):
+            auto_fit.run(args)
+
+    def test_no_guess_on_missing_cover(self):
+        d = Document()
+        d.add_paragraph('本科毕业论文')
+        d.add_paragraph('学位论文原创性声明')
+        d.add_paragraph('学生姓名：PRIVATE 指导教师：PRIVATE')
+        with self.assertRaises(ValueError):
+            auto_cover.region(d)
+
+    def test_heading_ignores_longer_instruction(self):
+        runs = []
+        for t in ['摘要','（三号','Times New Roman','居中加粗）']:
+            r = sx.elt('r')
+            n = sx.elt('t')
+            n.text = t
+            r.append(n)
+            runs.append(r)
+        self.assertEqual(auto_fit.select_run(runs,range(4),'abstract_heading'),0)
