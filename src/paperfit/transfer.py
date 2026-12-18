@@ -5,7 +5,7 @@ import os
 import re
 import tempfile
 
-from . import style_extraction as sx, thesis_structure as ts, reformat, crossref_gate
+from . import written, style_extraction as sx, thesis_structure as ts, reformat, crossref_gate
 
 q,check = sx.q,ts.check
 
@@ -25,10 +25,18 @@ def story_samples(ref, section):
         if not re.fullmatch(role+r'\d+\.xml',target) or 'word/'+target not in ref.pkg:
             continue
         root = sx.xml(ref.pkg['word/'+target])
-        for i,p in enumerate(root.findall(q('p'))):
-            if sx.txt(p).strip() or p.find('.//'+q('instrText')) is not None:
-                yield role,p,dict(part=role,paragraph=i)
-                break
+        candidates = []
+        for i,p in written.paragraphs(root):
+            text = ''.join(x.text or '' for x in written.owned(p,'t')).strip()
+            field = ''.join(x.text or '' for x in written.owned(p,'instrText'))
+            field += ' '.join(x.get(q('instr'),'') for x in written.owned(p,'fldSimple'))
+            page = bool(re.search(r'\bPAGE\b',field,re.I))
+            if text or field:
+                containers = [sx.local(a.tag) for a in p.iterancestors()
+                              if a.tag in (q('tbl'),q('sdtContent'),q('txbxContent'))]
+                candidates.append((page if role=='footer' else not page,i,p,containers))
+        for _,i,p,containers in sorted(candidates,key=lambda x:not x[0]):
+            yield role,p,dict(part=role,paragraph=i,containers=containers)
     seen = set()
     for i,p in enumerate(ref.doc.iter(q('p'))):
         m = re.fullmatch(r'(?:toc|目录)\s*([123])',ref.name(ref.sid(p)),re.I)
@@ -59,9 +67,9 @@ def learn_stories(ref,section,styles,apply):
             continue
         pp,rr = ref.effective(ref.sid(p))
         pp = sx.merge(pp,sx.props(sx.child(p,'pPr'),sx.P_ATTR))
-        runs = [r for r in p.iter(q('r')) if sx.txt(r).strip()]
+        runs = [r for r in written.owned(p,'r') if any((t.text or '').strip() for t in r.findall(q('t')))]
         if runs:
-            r = max(runs,key=lambda x:len(sx.txt(x).strip()))
+            r = max(runs,key=lambda x:sum(len(t.text or '') for t in x.findall(q('t'))))
             rr = sx.merge(rr,sx.props(sx.child(r,'rPr'),sx.R_ATTR))
         rr = ref.resolve_fonts(rr,[])
         fonts = rr.get('rFonts',{})
@@ -91,7 +99,7 @@ def preserve(args):
     check(not (args.preview or args.sheet or args.fields or args.approved_image),
           'Preservation mode does not rebuild covers or render documents')
     _,section = auto_cover.region(align.passive_reference(args.reference))
-    item,_ = auto_fit.infer(args.reference,section)
+    item,_ = auto_fit.infer(args.reference,section,auto_fit.cli_json(getattr(args,'rules',None)))
     original = reformat.load(args.source)
     digest = sx.digest(args.source.read_bytes())
     before = inventory(original)
@@ -106,6 +114,7 @@ def preserve(args):
             check(audit.get(key)==after.get(key),'Cross-reference audit changed')
         check(sum(result['roles_formatted'].values()),'No applicable typography samples')
         result.update(output=str(args.out),objects=before,review_required=True,
+                      written_scope='observed body and heading samples only',
                       reference_sha256=item['profile']['source_sha256'],
                       crossrefs=after['status'],static_tokens=len(after.get('static_tokens',[])),
                       crossref_issues=len(after.get('issues',[])),visual='NOT_RUN',mode='preserve',

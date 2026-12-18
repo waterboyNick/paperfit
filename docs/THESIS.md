@@ -231,3 +231,37 @@ story_samples 记录正文默认页眉、页脚和目录前三层的格式来源
     paperfit fidelity reference.docx candidate.docx locations.json
 
 使用独立核对过的 source_sha256 及 samples 对象。每个样本包含从 1 开始的 section，从 0 开始的 block，及可选的 run。支持 body、heading1、heading2、abstract_body、abstract_en_body。每个角色的各输出段都符合才算对应属性匹配。读取段落样式和直接格式，取指定文字或最长文字片段，忽略纸面渲染替换、字符样式和列表缩进。首行按字号换算，容许 10 twip 差异。没有行距时按单倍，缺失或无可测段落的属性记为 null。该结果仅描述抽样 XML 格式，不能推断整篇校规符合率。
+
+### 从说明文字提取排版要求
+
+    paperfit requirements reference.docx --show-text
+    paperfit auto-fit reference.docx draft.docx --out candidate.docx --rules decisions.json
+    paperfit audit-rules reference.docx candidate.docx --rules decisions.json
+    paperfit audit-rules reference.docx candidate.docx --expectations expected.json
+
+不提供 decisions.json 时省略 --rules。先取样，再应用明确且不冲突的书面候选，最后采用有位置记录的复核结果。仅在生成副本中生效。--preserve 保留原结构，只应用已有样本的正文与标题排版。它不包含新建分节、页眉、页脚或目录的步骤。
+
+requirements 扫描主文档、批注、脚注与尾注中的文字线索，递归进入内容控件、文本框和表格，记录所在部件与从零起算的 XML 段落序号。键 document#7 表示主文档第八个段落节点，含嵌套段落。两列表格可将首列角色名关联至同一行的第二列。页眉页脚模板另按正文默认分节的有效关系查找样本。--show-text 仅供本地查阅，候选段落可能包含隐私。普通报告仅保存位置和属性。
+
+本地解析器支持常见中文指令，结合上下文、字号换算、单位、否定和冲突检测。它不会解释任意自然语言。Harness 可用以下格式将原文确认的要求补入运行期。核对源文档后替换示例中的占位值，不能把示例直接作为结论。
+
+```json
+{
+  "source_sha256": "<requirements 输出的哈希>",
+  "decisions": [
+    {"location":"document#7","role":"body","field":"first_line_chars","value":2},
+    {"location":"comments#2","role":"footer","field":"font_pt","value":9}
+  ]
+}
+```
+
+value 取 null 可撤销该字段的文字候选。冲突时不按出现次数或顺序投票。复核清单只能包含受支持的角色、属性和已找到的证据位置。校验能验证位置、类型和范围，仍需人工或 Agent 核对语义。独立验收表由未查看成稿的核对者预先给出，直接指定目标，不依赖提取结果。
+
+```json
+{"source_sha256":"<模板哈希>","expected":{"footer":{"font_pt":9,"align":"center"},"page":{"left_cm":2.5}}}
+```
+
+- 角色包含 body、heading1 到 heading4、abstract_heading、abstract_body、abstract_en_heading、abstract_en_body、toc_heading、toc1 到 toc3、header、footer。page 适用于全篇统一边距。
+- 文字属性包括 east_asia_font、latin_font、font_pt、bold、align、multiple、exact_pt、first_line_chars、left_indent_chars、before_pt、after_pt。align 可用 left、right、center、both。multiple 与 exact_pt 互斥。page 可用 top_cm、bottom_cm、left_cm、right_cm、header_cm、footer_cm。字体白名单见 written.py。
+- audit-rules 从已保存 DOCX 的样式继承关系、段落和文字直接格式、正文默认页眉及 PAGE 域、分节边距读取实际值。逐项给出 MATCH、MISMATCH 或 UNMEASURED。没有候选时为 NO_RULES。未全部匹配时命令以非零码退出。--expectations 跳过文字提取，不与 --rules 共用。模板哈希用于核对验收基准，非成稿来源证明。
+- MATCH 仅限所列属性。文字候选可能遗漏、误读或与示范排版不符。奇偶页动态文字、镜像页边距、页码装饰、图形和以行为单位的段距等需复核。没有自动提取证据时保留样本或默认值。字段结果不含实际字体替换、字符样式和桌面渲染评价。

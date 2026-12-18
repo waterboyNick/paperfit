@@ -63,12 +63,15 @@ def passive_reference(path):
         target[:] = list(node)
     body = view._element.body
     check(body is not None,'Missing reference body')
-    for control in list(body.findall(q('sdt'))):
+    for control in reversed(list(body.iter(q('sdt')))):
+        if control.getparent().tag not in (q('body'),q('sdtContent')):
+            continue
         content = control.find(q('sdtContent'))
         if content is not None:
-            for p in list(content.findall(q('p'))):
-                control.addprevious(p)
-        body.remove(control)
+            for p in list(content):
+                if p.tag in (q('p'),q('tbl')):
+                    control.addprevious(p)
+        control.getparent().remove(control)
     return view
 
 

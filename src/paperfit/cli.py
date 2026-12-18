@@ -246,6 +246,15 @@ def parser():
     score.add_argument("reference",type=Path)
     score.add_argument("output",type=Path)
     score.add_argument("locations",type=Path)
+    req=sub.add_parser("requirements")
+    req.add_argument("reference",type=Path)
+    req.add_argument("--show-text",action="store_true")
+    audit_rules=sub.add_parser("audit-rules")
+    audit_rules.add_argument("reference",type=Path)
+    audit_rules.add_argument("output",type=Path)
+    basis=audit_rules.add_mutually_exclusive_group()
+    basis.add_argument("--rules",type=Path)
+    basis.add_argument("--expectations",type=Path)
     detect=sub.add_parser("auto-inspect")
     detect.add_argument("reference",type=Path)
     detect.add_argument("--graphics-dir",type=Path)
@@ -253,6 +262,7 @@ def parser():
     fit.add_argument("reference",type=Path)
     fit.add_argument("source",type=Path)
     fit.add_argument("--preserve",action="store_true",help="Apply typography only, keeping existing structure and objects")
+    fit.add_argument("--rules",type=Path)
     fit.add_argument("--fields",type=Path)
     fit.add_argument("--approved-image",action="append",default=[])
     fit.add_argument("--out",required=True,type=Path)
@@ -279,7 +289,7 @@ def main(argv=None):
         if a.cmd=="fidelity":
             from . import fidelity
             result=fidelity.score(a.reference,a.output,read_json(a.locations))
-        elif a.cmd in ("auto-fit","auto-inspect"):
+        elif a.cmd in ("auto-fit","auto-inspect","requirements","audit-rules"):
             from . import auto_fit
             result=auto_fit.run(a)
         elif a.cmd=="align":
@@ -354,6 +364,8 @@ def main(argv=None):
         else:
             result=audit_document(a.source)
         emit(result)
+        if a.cmd=="audit-rules" and result.get("status")!="MATCH":
+            return 1
         return 1 if result.get("status")=="BLOCKED" else 0
     except Exception as exc:
         emit({**runtime.failure(exc),"message":"操作未完成，请查看具体原因；不要重复尝试或修改系统权限。"})
