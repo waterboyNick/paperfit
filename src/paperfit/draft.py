@@ -10,7 +10,7 @@ q, check = sx.q, ts.check
 M = '{http://schemas.openxmlformats.org/officeDocument/2006/math}'
 MATH = (M+'oMath', M+'oMathPara')
 TOKEN = re.compile(r'\[([1-9]\d*)\]|表\s*([1-9]\d*)(?![\d.\-])')
-HEADING = re.compile(r'^(\d+(?:\.\d+){0,2})[、．.\s]+([^\d\s].*)$')
+HEADING = re.compile(r'^(\d+(?:\.\d+){0,3})[、．.\s]+([^\d\s].*)$')
 
 
 def norm(text):
@@ -121,6 +121,8 @@ def import_docx(path):
         if not text:
             continue
         level = ref.heading_level(node)
+        if level is None and re.fullmatch(r'(?:heading|标题)\s*4',ref.name(ref.sid(node)),re.I):
+            level = 4
         check(not ref.num_info(node)[0] or level,'Numbered non-heading requires review')
         entries.append((level,text))
     def anchor(pattern):
@@ -191,7 +193,7 @@ def import_docx(path):
         if end:
             block['content'] = parts+([text[end:]] if text[end:] else [])
     spec = dict(title=entries[0][1],thesis=thesis,blocks=blocks,references=refs)
-    for label,(_,_,number) in zip(labels,ts.headings(spec,'decimal3')):
+    for label,(_,_,number) in zip(labels,ts.headings(spec,'decimal4')):
         check(label is None or label==number,'Nonconsecutive printed heading number')
     check(all(sum(b.get('content')==[mark] for b in blocks)==1 for mark in equations),
           'Equation outside body')

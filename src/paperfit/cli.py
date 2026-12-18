@@ -252,6 +252,7 @@ def parser():
     fit=sub.add_parser("auto-fit")
     fit.add_argument("reference",type=Path)
     fit.add_argument("source",type=Path)
+    fit.add_argument("--preserve",action="store_true",help="Apply typography only, keeping existing structure and objects")
     fit.add_argument("--fields",type=Path)
     fit.add_argument("--approved-image",action="append",default=[])
     fit.add_argument("--out",required=True,type=Path)

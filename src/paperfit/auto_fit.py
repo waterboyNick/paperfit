@@ -8,7 +8,7 @@ from pathlib import Path
 
 from docx import Document
 
-from . import align, role_learning as rl, style_extraction as sx, templates
+from . import transfer, align, role_learning as rl, style_extraction as sx, templates
 from . import thesis_plan as tp, thesis_structure as ts
 
 q, check = sx.q, ts.check
@@ -49,6 +49,11 @@ def front_style(entry, item):
         values['first_line_chars'] = int(ind['firstLineChars'])/100
     elif 'firstLine' in ind:
         values['first_line_chars'] = round(int(ind['firstLine'])/(20*values['font_pt']),2)
+    for side in ('left','right'):
+        if side+'Chars' in ind:
+            values[side+'_indent_chars'] = int(ind[side+'Chars'])/100
+        elif side in ind:
+            values[side+'_indent_chars'] = round(int(ind[side])/(20*values['font_pt']),2)
     for k,v in values.items():
         proposal = dict(values={**entry['values'],k:v}, evidence={**entry['evidence'],k:'sample'})
         try:
@@ -61,15 +66,37 @@ def front_style(entry, item):
 def numbering_policy(ref, candidates):
     """Choose only fixed list definitions. Never transplant reference list XML."""
     evidence = set()
+    lower = {i:set() for i in range(2,5)}
+    def observe(i,pair):
+        if pair==ts.SCHEMES['decimal4'][i-1]:
+            lower[i].add('decimal')
+        elif pair==ts.SCHEMES['chinese4'][i-1]:
+            lower[i].add('parenthesized' if i==4 else 'chinese_list')
+        else:
+            lower[i].add('unsupported')
     for _,_,p in candidates:
         text = sx.txt(p).strip()
         if not text or ref.name(ref.sid(p)).lower().startswith(('toc','目录')):
             continue
         if re.match(r'^(参考文献|致谢|附录)',align.key(text)):
             break
-        if heading(ref,p)!=1 or p.findall('.//'+q('tab')):
+        depth = heading(ref,p)
+        if not depth or p.findall('.//'+q('tab')):
             continue
         nid,level,abstract = ref.num_info(p)
+        if depth>1:
+            if nid and abstract is not None:
+                for lvl in abstract.findall(q('lvl')):
+                    if lvl.get(q('ilvl'))==str(depth-1):
+                        observe(depth,(sx.val(lvl,'numFmt'),sx.val(lvl,'lvlText')))
+            elif re.match(r'^\d+(?:\.\d+){'+str(depth-1)+r'}(?![.\d])',text):
+                lower[depth].add('decimal')
+            elif re.match(r'^（\d+）',text) and depth==4:
+                lower[4].add('parenthesized')
+            elif (depth==2 and re.match(r'^（[一二三四五六七八九十]+）',text)) or (
+                    depth==3 and re.match(r'^\d+\.(?!\d)',text)):
+                lower[depth].add('chinese_list')
+            continue
         if nid:
             lvl = next((x for x in abstract.findall(q('lvl')) if x.get(q('ilvl'))=='0'),None) if abstract is not None else None
             if level==0 and lvl is not None:
@@ -77,8 +104,13 @@ def numbering_policy(ref, candidates):
                 if fmt=='chineseCountingThousand':
                     fmt='chineseCounting'
                 pair = (fmt,sx.val(lvl,'lvlText'))
-                evidence.add(next((k for k in ('chapter3','chapter_cn3','comma3','decimal3')
+                evidence.add(next((k for k in ('chapter3','chapter_cn3','comma3','decimal3','chinese4')
                                    if ts.SCHEMES[k][0]==pair),'unsupported'))
+                for sub in abstract.findall(q('lvl')):
+                    if sub.get(q('ilvl')) in ('1','2','3'):
+                        observe(int(sub.get(q('ilvl')))+1,(sx.val(sub,'numFmt'),sx.val(sub,'lvlText')))
+        elif re.match(r'^[一二三四五六七八九十]+、',text):
+            evidence.add('chinese4')
         elif re.match(r'^第\s*\d+\s*章',text):
             evidence.add('chapter3')
         elif re.match(r'^第\s*[一二三四五六七八九十百]+\s*章',text):
@@ -88,9 +120,19 @@ def numbering_policy(ref, candidates):
         elif re.match(r'^\d+\s+\D',text):
             evidence.add('decimal3')
     matched = len(evidence)==1 and 'unsupported' not in evidence
-    return dict(scheme=next(iter(evidence)) if matched else 'decimal3',
-                source='level_one' if matched else 'default',
-                candidates=sorted(evidence), lower_levels='decimal_defaults')
+    scheme = next(iter(evidence)) if matched else 'decimal3'
+    if scheme=='chinese4' and not any(lower[i]=={'chinese_list'} for i in (2,3)):
+        scheme,matched = 'decimal3',False
+    if scheme.endswith('3') and lower[4] in ({'parenthesized'},{'decimal'}):
+        scheme = scheme[:-1]+'4'+('_paren' if lower[4]=={'parenthesized'} else '')
+    levels = {}
+    for i,seen in lower.items():
+        expected = ('parenthesized' if i==4 and (scheme.endswith('_paren') or scheme=='chinese4')
+                    else 'chinese_list' if scheme=='chinese4' else 'decimal')
+        levels[str(i)] = dict(evidence=sorted(seen),source='sample' if seen=={expected}
+                               else 'review' if seen else 'default')
+    return dict(scheme=scheme,source='level_one' if matched else 'default',
+                candidates=sorted(evidence),levels=levels)
 
 
 def heading(ref,p):
@@ -99,12 +141,15 @@ def heading(ref,p):
         return None
     if re.match(r'^第\s*[一二三四五六七八九十百0-9]+\s*章\s+\S',text) and not re.search(r'[。；]$',text):
         return 1
-    m = re.match(r'^(\d+(?:\.\d+){0,2})\s+[^\d]',text)
+    m = re.match(r'^(\d+(?:\.\d+){0,3})\s+[^\d]',text)
     if m:
         return m[1].count('.')+1
     m = re.match(r'^(?:[（(][一二三四五六七八九]+[）)])?([一二三四])级标题',text)
     if m:
         return '一二三四'.index(m[1])+1
+    if (sx.val(sx.child(p,'pPr'),'outlineLvl')=='3' or
+            re.fullmatch(r'(?:heading|标题)\s*4',ref.name(ref.sid(p)),re.I)):
+        return 4
     return ref.heading_level(p)
 
 
@@ -282,7 +327,7 @@ def infer(path,cover_section):
         item = pick(p,role)
         if item:
             samples[role] = item
-        if {'body','heading1','heading2','heading3'} <= samples.keys():
+        if {'body','heading1','heading2','heading3','heading4'} <= samples.keys():
             break
     empty_style = None
     if 'body' not in samples and chapter:
@@ -296,10 +341,26 @@ def infer(path,cover_section):
     indices['body'] = idx if empty_style else positions['body']['section']
     if empty_style:
         samples['body'] = empty_style
+    stories = transfer.learn_stories(ref,indices['body'],styles,front_style)
+    if 'heading4' in samples and policy['scheme'].endswith('3'):
+        policy['scheme'] = policy['scheme'][:-1]+'4'
     profile = ref.extract(indices['body'])
     profile.update(roles=samples,numbering=[],source_sha256=sha,source_default_style='Normal')
     pages = {z:dict(format='upperRoman',start=1 if z=='abstract' else None) for z in zones}
     pages.update(declaration=dict(format='none',start=None),cover=dict(format='none',start=None),body=dict(format='decimal',start=1))
+    page_sources = {}
+    previous = None
+    for zone in zones:
+        pn = sx.child(sections[indices[zone]-1][0],'pgNumType')
+        fmt = pn.get(q('fmt')) if pn is not None else None
+        if fmt in ('upperRoman','lowerRoman','decimal'):
+            pages[zone]['format'] = fmt
+            page_sources[zone] = fmt
+        elif previous:
+            pages[zone]['format'] = previous
+        if previous and pages[zone]['format']!=previous:
+            pages[zone]['start'] = 1
+        previous = pages[zone]['format']
     plan = dict(schema=tp.SCHEMA_V2,source_sha256=sha,styles=styles,body_title=False,reference_new_page=False,
                 geometry={z:tp.geometry(sections[i-1][0]) for z,i in indices.items()},
                 structure=dict(page_numbers=pages,abstract_modes=modes,heading_numbering=policy['scheme'],cover_table=None))
@@ -307,15 +368,21 @@ def infer(path,cover_section):
     check(sha==sx.digest(path.read_bytes()),'Reference changed during detection')
     return dict(name='candidate',schema=templates.PLAN_SCHEMA,profile=profile,thesis_plan=plan,
                 status='EXTRACTED_REVIEW_REQUIRED'), dict(samples=positions,sections=indices,body_style_only=bool(empty_style),
-                fallback_roles=sorted((set(rl.ROLES)|set(styles))-positions.keys()),
+                story_samples=stories, fallback_roles=sorted((set(rl.ROLES)|set(styles))-positions.keys()-stories.keys()),
                 heading_policy=policy,front_matter=front,
-                default_policy=(['decimal3'] if policy['source']=='default' else [])+['upperRoman/decimal'])
+                front_number_formats=page_sources,
+                default_policy=([policy['scheme']] if policy['source']=='default' else [])+
+                    [z+':'+pages[z]['format'] for z in zones if z not in page_sources]+['body:decimal'])
 
 
-def front_pages(pages, declarations):
-    expected = [align.key(d['title']) for d in declarations]+['摘要']
-    return len(pages)>len(expected) and all(
-        title in ''.join(pages[i]) for i,title in enumerate(expected,1))
+def front_pages(pages, declarations, offsets=None, inner=False):
+    offsets = list(range(len(declarations))) if offsets is None else offsets
+    start = 1+int(inner)
+    abstract = start+(offsets[-1]+1 if offsets else 0)
+    if len(pages)<=abstract or '摘要' not in ''.join(pages[abstract]):
+        return False
+    return all(align.key(d['title']) in ''.join(pages[start+i])
+               for i,d in zip(offsets,declarations,strict=True))
 
 
 def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None):
@@ -329,17 +396,30 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
         # Freeze the source used for detection, images and pagination.
         source = root/'reference.docx'
         source.write_bytes(path.read_bytes())
-        group,sec = cover.region(align.passive_reference(source))
+        view = align.passive_reference(source)
+        group,sec = cover.region(view)
+        inner = transfer.inner_region(view,group)
         item,report = infer(source,sec)
-        templates.atomic_json(templates.path_for('candidate',root),item)
+
         if imported:
             from . import draft
             data,_,equations,expected,stats = imported
             spec = root/'draft.json'
             spec.write_text(json.dumps(data),encoding='utf-8')
         manuscript = cli.read_json(spec)
+        if values.get('body_header'):
+            manuscript['thesis']['body_header'] = values['body_header']
+            spec = root/'with_header.json'
+            spec.write_text(json.dumps(manuscript),encoding='utf-8')
+        policy = report['heading_policy']
+        if any(b['type']=='heading' and b.get('level')==4 for b in manuscript['blocks']) and policy['scheme'].endswith('3'):
+            policy['scheme'] = policy['scheme'][:-1]+'4'
+            policy['fourth_level'] = 'draft_depth_default'
+            item['thesis_plan']['structure']['heading_numbering'] = policy['scheme']
+        templates.atomic_json(templates.path_for('candidate',root),item)
         declarations = manuscript['thesis'].get('declarations',[])
         report['front_matter']['manuscript_declarations'] = len(declarations)
+        report['body_header_supplied'] = bool(manuscript['thesis'].get('body_header'))
         raw = root/'built.docx'
         cli.build_document(spec,raw,template='candidate',root=root)
         doc = Document(raw)
@@ -347,12 +427,17 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
             draft.restore(doc,equations)
         title = next(p.text for p in doc.paragraphs if p.style.style_id=='PFPlancover_title')
         report['cover'] = cover.insert(doc,group,list(cover.graphics(source,group)),dict(values,title=title),approved)
+        front = report['front_matter']
+        if inner:
+            front['inner_cover'] = transfer.insert_inner(doc,inner,dict(values,title=title))
+        offsets = transfer.declaration_layout(view,doc,declarations)
+        front['declaration_pages'] = [2+int(bool(inner))+x for x in offsets]
         doc.save(raw)
         report['cover']['spacing_compacted'] = False
         if preview:
             align.gate(raw)
             _,pages = align.render(raw,root)
-            if not front_pages(pages,declarations):
+            if not front_pages(pages,declarations,offsets,bool(inner)):
                 cover.compact(doc)
                 doc.save(raw)
                 report['cover']['spacing_compacted'] = True
@@ -380,7 +465,10 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
         report.update(review_required=True,source_sha256=item['profile']['source_sha256'],approval='NOT_REVIEWED')
         if preview:
             _,pages = align.render(final,root)
-            check(front_pages(pages,declarations),'Review cover, declaration or abstract pagination')
+            check(front_pages(pages,declarations,offsets,bool(inner)),'Review cover, declaration or abstract pagination')
+            if inner:
+                check(all(align.key(v) in ''.join(pages[1]) for v in (title,values['name'],values['advisor'])),
+                      'Review inner cover pagination')
             first = ''.join(pages[0])
             check(all(align.key(v) in first for v in (title,values['name'],values['advisor'])),
                   'Cover title, author or advisor not visible on first page')
@@ -393,8 +481,10 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
 
 def inspect(path,graphics_dir=None):
     from . import auto_cover as cover
-    group,sec = cover.region(align.passive_reference(path))
+    view = align.passive_reference(path)
+    group,sec = cover.region(view)
     item,report = infer(path,sec)
+    report['front_matter']['inner_cover_supported'] = bool(transfer.inner_region(view,group))
     images = []
     if graphics_dir:
         graphics_dir.mkdir(exist_ok=False)
@@ -421,6 +511,8 @@ def run(args):
     from .auto_cover import KEYS
     if args.cmd=='auto-inspect':
         return inspect(args.reference,args.graphics_dir)
+    if getattr(args,'preserve',False):
+        return transfer.preserve(args)
     imported = None
     if args.source.suffix.lower()=='.docx':
         from . import draft

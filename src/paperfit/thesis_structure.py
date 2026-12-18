@@ -16,6 +16,10 @@ SCHEMES = {
     'decimal4': [('decimal', '%1'), ('decimal', '%1.%2'), ('decimal', '%1.%2.%3'), ('decimal', '%1.%2.%3.%4')],
     'chinese4': [('chineseCounting', '%1、'), ('chineseCounting', '（%2）'), ('decimal', '%3.'), ('decimal', '（%4）')],
 }
+for _base in ('chapter3','chapter_cn3','comma3'):
+    SCHEMES[_base[:-1]+'4'] = SCHEMES[_base]+[('decimal','%1.%2.%3.%4')]
+for _base in ('decimal4','chapter4','chapter_cn4','comma4'):
+    SCHEMES[_base+'_paren'] = SCHEMES[_base][:3]+[('decimal','（%4）')]
 Q = sx.q
 
 
@@ -184,7 +188,7 @@ def add_native_numbering(doc, original, spec, scheme):
             link.append(sx.elt('ilvl',{'val':i}))
             link.append(sx.elt('numId',{'val':nid}))
             sx.set_ordered(style.element.get_or_add_pPr(),link)
-        if scheme=='chapter_cn3' and i>0:
+        if scheme.startswith('chapter_cn') and i>0:
             # Render the parent as an Arabic digit in 1.1, not 一.1.
             lvl.append(sx.elt('isLgl'))
         lvl.append(sx.elt('suff',{'val':'space'}));lvl.append(sx.elt('lvlText',{'val':pattern}));lvl.append(sx.elt('lvlJc',{'val':'left'}))
@@ -228,7 +232,7 @@ def numbering_audit(ref, blocks, spec, scheme):
             link=sx.child(sx.child(ref.st[sid],'pPr'),'numPr')
             if sx.val(lvl,'pStyle')!=sid or sx.val(link,'numId')!=nid or sx.val(link,'ilvl')!=str(i):return False
         legal = sx.child(lvl,'isLgl')
-        if (legal is not None) != (scheme=='chapter_cn3' and i>0):return False
+        if (legal is not None) != (scheme.startswith('chapter_cn') and i>0):return False
         if legal is not None and legal.get(Q('val'),'1') not in ('1','true','on'):return False
         if lvl.get(Q('ilvl'))!=str(i) or sx.val(lvl,'start')!='1' or sx.val(lvl,'numFmt')!=fmt or sx.val(lvl,'lvlText')!=pattern or sx.val(lvl,'suff')!='space' or sx.val(lvl,'lvlRestart') is not None:return False
     return True
