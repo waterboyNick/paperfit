@@ -202,3 +202,57 @@ class SemanticAssembly(unittest.TestCase):
             self.assertEqual(r['cover']['mode'],'semantic_fields')
             self.assertEqual(rule_audit.audit(out,{'body':dict(minimum_pt=20)})['counts'],{'MATCH':1})
             self.assertEqual(rule_audit.audit(out,{'body':dict(exact_pt=20)})['counts'],{'MISMATCH':1})
+
+    def test_empty_requires_distinct_anchors_and_valid_hash(self):
+        from paperfit import hybrid_plan
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'sample.docx'
+            d=Document()
+            d.add_paragraph('摘要')
+            d.add_paragraph('样例段落')
+            d.save(path)
+            sha=sx.digest(path.read_bytes())
+            response=dict(mode='hybrid',source_sha256=sha,rows=[])
+            for anchors in [{},{'body':'d1'},{'body':'d1','abstract':'d1'},{'abstract':'d0','body':'d99'}]:
+                with self.assertRaises(ValueError):
+                    hybrid_plan.infer(path,dict(response,structure=anchors))
+            response.update(structure={'abstract':'d0','body':'d1'})
+            _,report=hybrid_plan.infer(path,response)
+            self.assertEqual(report['scoped_rule_status'],'NO_WRITTEN_RULES_REVIEW_REQUIRED')
+            with self.assertRaises(ValueError):
+                hybrid_plan.infer(path,dict(response,source_sha256='0'*64))
+
+    def test_section_inside_control_and_explicit_column(self):
+        from paperfit import hybrid_plan
+        from docx.oxml import OxmlElement
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'sample.docx'
+            d=Document()
+            d.add_paragraph('封面')
+            section=d.add_section()
+            p=d.paragraphs[-1]._p
+            control=OxmlElement('w:sdt')
+            p.addprevious(control)
+            content=OxmlElement('w:sdtContent')
+            control.append(content)
+            content.append(p)
+            size=p.find('w:pPr/w:sectPr/w:pgSz',sx.NS)
+            size.set(sx.q('orient'),'landscape')
+            size.set(sx.q('w'),'23000')
+            cols=section._sectPr.find(sx.q('cols'))
+            cols.set(sx.q('num'),'1')
+            cols.append(OxmlElement('w:col'))
+            d.add_paragraph('正文')
+            d.save(path)
+            sha=sx.digest(path.read_bytes())
+            response=dict(mode='hybrid',source_sha256=sha,rows=[],structure={'title':'d0','body':'d2'})
+            _,report=hybrid_plan.infer(path,response)
+            self.assertEqual(report['unwrapped_controls'],1)
+            self.assertEqual(report['geometry_substitutions']['cover']['used'],2)
+            self.assertEqual(sx.digest(path.read_bytes()),sha)
+            cols.append(OxmlElement('w:col'))
+            d.save(path)
+            with self.assertRaisesRegex(ValueError,'single-column'):
+                ref=sx.Reference(path)
+                hybrid_plan.unwrap_sections(ref)
+                ref.extract(2)
