@@ -181,3 +181,30 @@ class Requirements(unittest.TestCase):
         rules=run('--rules',str(path))['rules']['body']
         self.assertEqual(rules['font_pt']['origin'],'harness_hybrid')
         self.assertEqual(rules['first_line_chars']['locations'],['document#0'])
+
+    def test_minimum_spacing_is_distinct(self):
+        from paperfit import role_learning as rl
+        parsed=self.inspect('正文行距最小值20磅。')
+        self.assertEqual(parsed['rules']['body']['minimum_pt']['value'],20)
+        role=dict(p={},r={})
+        rl.apply_rule(role,dict(source='reference_instructions',
+                      values=dict(line_spacing=dict(mode='minimum_pt',value=18))))
+        self.assertEqual(role['p']['spacing']['lineRule'],'atLeast')
+        self.assertEqual(role['p']['spacing']['line'],'360')
+        bad=dict(mode='hybrid',source_sha256=parsed['source_sha256'],
+                 rows=[['body','d0',dict(minimum_pt=18,exact_pt=20)]])
+        with self.assertRaises(ValueError):
+            written.extract(sx.Reference(self.path),parsed['source_sha256'],review=bad)
+
+    def test_structural_packet_and_rejection(self):
+        from paperfit import harness_rules as h
+        r=self.inspect('姓名','指导教师','示例','示例','示例','正文小四号')
+        ref=sx.Reference(self.path)
+        sha=r['source_sha256']
+        prev=dict(mode='hybrid',source_sha256=sha,rows=[['body','d5',{'font_pt':12}]])
+        packet=h.packet(ref,sha,'hybrid',True,prev)
+        self.assertEqual(packet['previous_rows'],prev['rows'])
+        self.assertIn('d0',packet['evidence'])
+        for anchors in [{'name':'d90'},{'unsafe':'d1'},{'name':'c1'}]:
+            with self.assertRaises(ValueError):
+                h.validated(ref,sha,dict(prev,structure=anchors))

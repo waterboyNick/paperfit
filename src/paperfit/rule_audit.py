@@ -61,6 +61,7 @@ def measurements(ref,p,role):
                     after_pt=float(sp.get('after',0))/20,
                     bold='b' in props and props['b'].get('val','1') not in ('false','off','0'),
                     multiple=line/240 if mode=='auto' else None,
+                    minimum_pt=line/20 if mode=='atLeast' else None,
                     exact_pt=line/20 if mode=='exact' else None)
         for key,attr in [('first_line_chars','firstLine'),('left_indent_chars','left')]:
             if attr+'Chars' in ind:

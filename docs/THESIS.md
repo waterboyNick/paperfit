@@ -262,7 +262,7 @@ value 取 null 可撤销该字段的文字候选。冲突时不按出现次数�
 ```
 
 - 角色包含 body、heading1 到 heading4、abstract_heading、abstract_body、abstract_en_heading、abstract_en_body、toc_heading、toc1 到 toc3、header、footer。page 适用于全篇统一边距。
-- 文字属性包括 east_asia_font、latin_font、font_pt、bold、align、multiple、exact_pt、first_line_chars、left_indent_chars、before_pt、after_pt。align 可用 left、right、center、both。multiple 与 exact_pt 互斥。page 可用 top_cm、bottom_cm、left_cm、right_cm、header_cm、footer_cm。字体白名单见 written.py。
+- 文字属性包括 east_asia_font、latin_font、font_pt、bold、align、multiple、exact_pt、minimum_pt、first_line_chars、left_indent_chars、before_pt、after_pt。align 可用 left、right、center、both。multiple、exact_pt 与 minimum_pt 分别表示倍数、固定磅值与最小磅值，三者互斥。page 可用 top_cm、bottom_cm、left_cm、right_cm、header_cm、footer_cm。字体白名单见 written.py。
 - audit-rules 从已保存 DOCX 的样式继承关系、段落和文字直接格式、正文默认页眉及 PAGE 域、分节边距读取实际值。逐项给出 MATCH、MISMATCH 或 UNMEASURED。没有候选时为 NO_RULES。未全部匹配时命令以非零码退出。--expectations 跳过文字提取，不与 --rules 共用。模板哈希用于核对验收基准，非成稿来源证明。
 - MATCH 仅限所列属性。文字候选可能遗漏、误读或与示范排版不符。奇偶页动态文字、镜像页边距、页码装饰、图形和以行为单位的段距等需复核。没有自动提取证据时保留样本或默认值。字段结果不含实际字体替换、字符样式和桌面渲染评价。
 
@@ -281,10 +281,27 @@ value 取 null 可撤销该字段的文字候选。冲突时不按出现次数�
 {"source_sha256":"<原始哈希>","mode":"hybrid","rows":[["body","d7",{"font_pt":12,"first_line_chars":2}],["heading1","c3",{"align":"center"}]]}
 ```
 
-rows 完整替换本轮范围内的文字候选，包括 body 与 heading1 至 heading3 的中文字体、字号、粗体、对齐、首行缩进与倍数或固定行距。缺项回到样本或默认值，保留范围外的规则。空结果、重复字段、非法位置、无效取值和模板错配会被拒绝。旧版 decisions 仍按单字段增删执行。位置存在只证明来源可定位，语义与最小行距等不支持的要求需复核。
+rows 完整替换本轮范围内的文字候选，包括 body 与 heading1 至 heading3 的中文字体、字号、粗体、对齐、首行缩进与倍数、固定或最小行距。缺项回到样本或默认值，保留范围外的规则。空结果、重复字段、非法位置、无效取值和模板错配会被拒绝。旧版 decisions 仍按单字段增删执行。位置存在只证明来源可定位，作用范围和冲突仍需复核。
 
 维护者可在已安装当前源码和 dsh 的环境中单独调用以下命令。它将模板文字包交给配置的模型服务，可能产生费用和会话记录。仅在授权后使用。当前 Harness 会话可以直接完成上述步骤，无需嵌套启动。
 
     python scripts/harness_extract.py reference.docx --mode hybrid --out reviewed.json
 
 脚本使用新临时工作目录、只读预设和标准输入。凭据由宿主配置，勿粘贴到文档或命令。默认 headless 配置可从启动环境读取 DEEPSEEK_API_KEY。缺少凭据或返回非 JSON 时退出，不把本地回退记为模型提取。
+
+### 结构复核和字段重建
+
+当严格封面或前置页识别无法继续时，可以单独运行文字提取，再由当前 Harness 阅读完整模板文本，标注实际段落。仅在允许模型读取整个模板时使用。第一轮结果可选。第二轮的 rows 是完整清单，作用范围与第一轮相同。
+
+    paperfit requirements reference.docx --packet hybrid --assembly --previous reviewed.json
+    paperfit requirements reference.docx --rules structured.json
+    paperfit auto-fit reference.docx draft.docx --rules structured.json --out output.docx --preview
+    paperfit audit-rules reference.docx output.docx --rules structured.json
+
+维护者在已配置的 dsh 环境可以用下列命令生成结构复核文件。
+
+    python scripts/harness_extract.py reference.docx --assembly --previous reviewed.json --out structured.json
+
+结构复核文件在原 JSON 上增加 structure 对象，键为任务指定的角色，值为实际样本段落编号，如 {"name":"d5","advisor":"d7","abstract":"d23"}。仅允许主文档编号。按封面原有顺序填写字段。若原文缺少可用样本则省略。提取要求与生成整稿相互独立。加入 structure 后采用字段重建，按角色读取分节几何和可识别的文字样式，封面字段取自初稿或用户提供的值。封面使用居中排版，不复制原表格布局、内封、图形和签名。声明只使用稿件原文。未识别的版式会回退到默认值，见报告中的 fallback_roles 和 default_policy。页码默认前置页大写罗马数字、正文阿拉伯数字。需要高保真封面时继续用已有的严格封面路径，不要把图形授权混入字段重建。
+
+仅重排原稿中可识别的正文和标题样本可追加 --preserve，保持原稿结构，不能与预览或图形复用同用。XML 校验不能替代 Word 排版验收。

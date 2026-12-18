@@ -98,8 +98,13 @@ def preserve(args):
           not args.out.exists(),'New DOCX output required')
     check(not (args.preview or args.sheet or args.fields or args.approved_image),
           'Preservation mode does not rebuild covers or render documents')
-    _,section = auto_cover.region(align.passive_reference(args.reference))
-    item,_ = auto_fit.infer(args.reference,section,auto_fit.cli_json(getattr(args,'rules',None)))
+    review=auto_fit.cli_json(getattr(args,'rules',None))
+    if isinstance(review,dict) and 'structure' in review:
+        from . import hybrid_plan
+        item,_=hybrid_plan.infer(args.reference,review)
+    else:
+        _,section = auto_cover.region(align.passive_reference(args.reference))
+        item,_ = auto_fit.infer(args.reference,section,review)
     original = reformat.load(args.source)
     digest = sx.digest(args.source.read_bytes())
     before = inventory(original)
