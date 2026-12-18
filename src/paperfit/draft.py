@@ -38,6 +38,25 @@ def matrix(table):
     return rows
 
 
+def declaration_title(text):
+    return bool(re.fullmatch(
+        r'[一-鿿（）()]{0,45}(?:原创性声明|独创性声明|诚信声明书?|诚信承诺书?|知识产权声明书|'
+        r'授权书|授权声明|使用授权说明|原创声明|论文(?:（设计）)?的声明)|承诺书',norm(text)))
+
+
+def split_front(lines):
+    starts = [i for i,t in enumerate(lines) if declaration_title(t)]
+    fields = metadata(lines[:starts[0]] if starts else lines)
+    items = []
+    for i,j in zip(starts,starts[1:]+[len(lines)]):
+        paragraphs = lines[i+1:j]
+        check(paragraphs,'Empty declaration')
+        check(not any(re.match(r'^(?:姓名|学号|专业|学院|导师|指导教师)[:：]',norm(t))
+                      for t in paragraphs),'Ambiguous cover fields in declaration')
+        items.append(dict(title=lines[i],paragraphs=paragraphs))
+    return fields,items
+
+
 def metadata(lines):
     fields = {}
     def put(key,value):
@@ -110,9 +129,11 @@ def import_docx(path):
         return hits[0]
     zh,en,bib = [anchor(s) for s in ('摘要[:：]?','abstract[:：]?','参考文献[:：]?')]
     check(0<zh<en<bib and all(k!='table' for k,t in entries[:en+1]+entries[bib:]),'Draft section order')
-    fields = metadata([t for k,t in entries[1:zh]])
+    fields,declarations = split_front([t for k,t in entries[1:zh]])
     check(not any(k=='table' for k,t in entries[:en]),'Unexpected front table')
     thesis = {'cover':dict(label='本科毕业论文',**({'institution':fields['institution']} if 'institution' in fields else {}))}
+    if declarations:
+        thesis['declarations'] = declarations
     for role,start,end,label in [('abstract',zh,en,'关键词'),('abstract_en',en,bib,'key\\s*words')]:
         matches = [(i,re.fullmatch(label+r'\s*[:：]\s*(.+)',t,re.I))
                    for i,(typ,t) in enumerate(entries[start+1:end],start+1) if typ!='table']
@@ -174,7 +195,7 @@ def import_docx(path):
         check(label is None or label==number,'Nonconsecutive printed heading number')
     check(all(sum(b.get('content')==[mark] for b in blocks)==1 for mark in equations),
           'Equation outside body')
-    stats = dict(headings=len(labels),tables=tables,citations=cites,table_links=links,
+    stats = dict(declarations=len(declarations),headings=len(labels),tables=tables,citations=cites,table_links=links,
                  references=len(refs),equations=len(equations),body_strings=len(expected))
     return spec,fields,equations,expected,stats
 

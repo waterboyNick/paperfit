@@ -58,10 +58,47 @@ def front_style(entry, item):
         entry.update(proposal)
 
 
+def numbering_policy(ref, candidates):
+    """Choose only fixed list definitions. Never transplant reference list XML."""
+    evidence = set()
+    for _,_,p in candidates:
+        text = sx.txt(p).strip()
+        if not text or ref.name(ref.sid(p)).lower().startswith(('toc','目录')):
+            continue
+        if re.match(r'^(参考文献|致谢|附录)',align.key(text)):
+            break
+        if heading(ref,p)!=1 or p.findall('.//'+q('tab')):
+            continue
+        nid,level,abstract = ref.num_info(p)
+        if nid:
+            lvl = next((x for x in abstract.findall(q('lvl')) if x.get(q('ilvl'))=='0'),None) if abstract is not None else None
+            if level==0 and lvl is not None:
+                fmt = sx.val(lvl,'numFmt')
+                if fmt=='chineseCountingThousand':
+                    fmt='chineseCounting'
+                pair = (fmt,sx.val(lvl,'lvlText'))
+                evidence.add(next((k for k in ('chapter3','chapter_cn3','comma3','decimal3')
+                                   if ts.SCHEMES[k][0]==pair),'unsupported'))
+        elif re.match(r'^第\s*\d+\s*章',text):
+            evidence.add('chapter3')
+        elif re.match(r'^第\s*[一二三四五六七八九十百]+\s*章',text):
+            evidence.add('chapter_cn3')
+        elif re.match(r'^\d+、',text):
+            evidence.add('comma3')
+        elif re.match(r'^\d+\s+\D',text):
+            evidence.add('decimal3')
+    matched = len(evidence)==1 and 'unsupported' not in evidence
+    return dict(scheme=next(iter(evidence)) if matched else 'decimal3',
+                source='level_one' if matched else 'default',
+                candidates=sorted(evidence), lower_levels='decimal_defaults')
+
+
 def heading(ref,p):
     text = sx.txt(p).strip()
     if len(text)>80 or re.search(r'[:：].*(?:字号|宋体|黑体|两端)',text):
         return None
+    if re.match(r'^第\s*[一二三四五六七八九十百0-9]+\s*章\s+\S',text) and not re.search(r'[。；]$',text):
+        return 1
     m = re.match(r'^(\d+(?:\.\d+){0,2})\s+[^\d]',text)
     if m:
         return m[1].count('.')+1
@@ -132,6 +169,44 @@ def infer(path,cover_section):
         positions[role] = dict(section=i,block=b,run=j)
         return item
 
+    # Only learn typography from the gap between outer cover and abstract.
+    from . import auto_cover, draft
+    group,_ = auto_cover.region(view)
+    blocks = list(view._element.body)
+    gap = blocks[blocks.index(group[-1])+1:blocks.index(ps[starts[0]]._p)]
+    texts = [align.key(''.join(x.text or '' for x in b.iter(q('t')))) for b in gap]
+    def is_declaration(t):
+        # Allow trailing template directions without changing manuscript text.
+        title = re.sub(r'[（(][^（）()]{0,36}(?:打印|字号|居中|加粗)[^（）()]{0,20}[）)]$','',t)
+        return draft.declaration_title(title)
+
+    front = dict(nonempty_blocks=sum(bool(t) for t in texts),
+                 declaration_candidates=sum(is_declaration(t) for t in texts),
+                 possible_inner_cover=any(auto_cover.KIND.fullmatch(t) or
+                    ('姓名' in t and '指导' in t) for t in texts),
+                 source_text_copied=False)
+    for t in texts:
+        if not is_declaration(t):
+            continue
+        hits = [k for k,(s,b,p) in enumerate(rows) if s<=indices['abstract'] and align.key(sx.txt(p))==t]
+        if len(hits)!=1:
+            continue
+        k = hits[0]
+        sec,_,p = rows[k]
+        item = pick(p,'declaration_heading')
+        if not item:
+            continue
+        indices['declaration'] = sec
+        front_style(styles['declaration_heading'],item)
+        if k+1<len(rows):
+            s,_,body = rows[k+1]
+            line = align.key(sx.txt(body))
+            if s==sec and line in texts and len(line)>=12 and not is_declaration(line):
+                item = pick(body,'declaration_body')
+                if item:
+                    front_style(styles['declaration_body'],item)
+        break
+
     for z,i in zip(zones,starts):
         label = align.key(ps[i].text)
         inline = label.startswith(('[','【')) or bool(re.match(r'^(摘要|abstract)(?:[（(].*?[）)])?[:：]',label))
@@ -183,6 +258,7 @@ def infer(path,cover_section):
                       if re.match('^第[一1]章',align.key(sx.txt(p)))),None)
         check(start is not None,'Cannot locate first chapter after front lists')
         candidates = candidates[start:]
+    policy = numbering_policy(ref,candidates)
     samples = {}
     chapter = next((s for s,b,p in candidates if ref.heading_level(p)==1),None)
     for s,b,p in candidates:
@@ -226,13 +302,20 @@ def infer(path,cover_section):
     pages.update(declaration=dict(format='none',start=None),cover=dict(format='none',start=None),body=dict(format='decimal',start=1))
     plan = dict(schema=tp.SCHEMA_V2,source_sha256=sha,styles=styles,body_title=False,reference_new_page=False,
                 geometry={z:tp.geometry(sections[i-1][0]) for z,i in indices.items()},
-                structure=dict(page_numbers=pages,abstract_modes=modes,heading_numbering='decimal3',cover_table=None))
+                structure=dict(page_numbers=pages,abstract_modes=modes,heading_numbering=policy['scheme'],cover_table=None))
     tp.validate(plan)
     check(sha==sx.digest(path.read_bytes()),'Reference changed during detection')
     return dict(name='candidate',schema=templates.PLAN_SCHEMA,profile=profile,thesis_plan=plan,
                 status='EXTRACTED_REVIEW_REQUIRED'), dict(samples=positions,sections=indices,body_style_only=bool(empty_style),
                 fallback_roles=sorted((set(rl.ROLES)|set(styles))-positions.keys()),
-                default_policy=['decimal3','upperRoman/decimal'])
+                heading_policy=policy,front_matter=front,
+                default_policy=(['decimal3'] if policy['source']=='default' else [])+['upperRoman/decimal'])
+
+
+def front_pages(pages, declarations):
+    expected = [align.key(d['title']) for d in declarations]+['摘要']
+    return len(pages)>len(expected) and all(
+        title in ''.join(pages[i]) for i,title in enumerate(expected,1))
 
 
 def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None):
@@ -254,6 +337,9 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
             data,_,equations,expected,stats = imported
             spec = root/'draft.json'
             spec.write_text(json.dumps(data),encoding='utf-8')
+        manuscript = cli.read_json(spec)
+        declarations = manuscript['thesis'].get('declarations',[])
+        report['front_matter']['manuscript_declarations'] = len(declarations)
         raw = root/'built.docx'
         cli.build_document(spec,raw,template='candidate',root=root)
         doc = Document(raw)
@@ -266,7 +352,7 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
         if preview:
             align.gate(raw)
             _,pages = align.render(raw,root)
-            if len(pages)>1 and '摘要' not in ''.join(pages[1]):
+            if not front_pages(pages,declarations):
                 cover.compact(doc)
                 doc.save(raw)
                 report['cover']['spacing_compacted'] = True
@@ -275,13 +361,17 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
         report.update(align.align(source,raw,final,'keep',preview,image))
         check(cli.audit_document(final)['status']=='PASS','Final document audit failed')
         result = Document(final)
+        actual = [p.text for p in result.paragraphs if p.style.style_id in
+                  ('PFPlandeclaration_heading','PFPlandeclaration_body')]
+        check(actual==[t for d in declarations for t in [d['title'],*d['paragraphs']]],
+              'Declaration text changed')
         if imported:
             draft.verify(result,data,equations,expected)
             report['draft'] = dict(stats,content_check='PASS',
                                    unused_cover_keys=sorted(set(imported[1])-set(report['cover']['filled'])),
                                    overridden_cover_keys=sorted(k for k,v in imported[1].items() if values.get(k)!=v))
         audit_ref = sx.Reference(final)
-        check(ts.numbering_audit(audit_ref,audit_ref.ps,cli.read_json(spec),'decimal3'),
+        check(ts.numbering_audit(audit_ref,audit_ref.ps,manuscript,report['heading_policy']['scheme']),
               'Native heading list and source manuscript differ')
         report['native_numbering'] = 'PASS'
         check(len(result.inline_shapes)>=report['cover']['images'],'Missing approved graphic')
@@ -290,7 +380,7 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
         report.update(review_required=True,source_sha256=item['profile']['source_sha256'],approval='NOT_REVIEWED')
         if preview:
             _,pages = align.render(final,root)
-            check(len(pages)>1 and '摘要' in ''.join(pages[1]),'Review outer cover pagination')
+            check(front_pages(pages,declarations),'Review cover, declaration or abstract pagination')
             first = ''.join(pages[0])
             check(all(align.key(v) in first for v in (title,values['name'],values['advisor'])),
                   'Cover title, author or advisor not visible on first page')

@@ -10,6 +10,9 @@ ZONES = ('cover', 'declaration', 'abstract', 'abstract_en', 'toc', 'body')
 FORMATS = ('none', 'decimal', 'upperRoman', 'lowerRoman')
 SCHEMES = {
     'decimal3': [('decimal', '%1'), ('decimal', '%1.%2'), ('decimal', '%1.%2.%3')],
+    'chapter3': [('decimal', '第%1章'), ('decimal', '%1.%2'), ('decimal', '%1.%2.%3')],
+    'chapter_cn3': [('chineseCounting', '第%1章'), ('decimal', '%1.%2'), ('decimal', '%1.%2.%3')],
+    'comma3': [('decimal', '%1、'), ('decimal', '%1.%2'), ('decimal', '%1.%2.%3')],
     'decimal4': [('decimal', '%1'), ('decimal', '%1.%2'), ('decimal', '%1.%2.%3'), ('decimal', '%1.%2.%3.%4')],
     'chinese4': [('chineseCounting', '%1、'), ('chineseCounting', '（%2）'), ('decimal', '%3.'), ('decimal', '（%4）')],
 }
@@ -181,6 +184,9 @@ def add_native_numbering(doc, original, spec, scheme):
             link.append(sx.elt('ilvl',{'val':i}))
             link.append(sx.elt('numId',{'val':nid}))
             sx.set_ordered(style.element.get_or_add_pPr(),link)
+        if scheme=='chapter_cn3' and i>0:
+            # Render the parent as an Arabic digit in 1.1, not 一.1.
+            lvl.append(sx.elt('isLgl'))
         lvl.append(sx.elt('suff',{'val':'space'}));lvl.append(sx.elt('lvlText',{'val':pattern}));lvl.append(sx.elt('lvlJc',{'val':'left'}))
         ab.append(lvl)
     first=n.find(Q('num')); n.insert(n.index(first) if first is not None else len(n),ab)
@@ -221,5 +227,8 @@ def numbering_audit(ref, blocks, spec, scheme):
         if sid in ref.st:
             link=sx.child(sx.child(ref.st[sid],'pPr'),'numPr')
             if sx.val(lvl,'pStyle')!=sid or sx.val(link,'numId')!=nid or sx.val(link,'ilvl')!=str(i):return False
+        legal = sx.child(lvl,'isLgl')
+        if (legal is not None) != (scheme=='chapter_cn3' and i>0):return False
+        if legal is not None and legal.get(Q('val'),'1') not in ('1','true','on'):return False
         if lvl.get(Q('ilvl'))!=str(i) or sx.val(lvl,'start')!='1' or sx.val(lvl,'numFmt')!=fmt or sx.val(lvl,'lvlText')!=pattern or sx.val(lvl,'suff')!='space' or sx.val(lvl,'lvlRestart') is not None:return False
     return True

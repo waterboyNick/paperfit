@@ -128,3 +128,51 @@ class AutoFit(unittest.TestCase):
         next(p for p in d.paragraphs if p.text=='目录').text='目 次'
         d.save(self.path)
         self.assertIn('toc',auto_fit.inspect(self.path)['sections'])
+
+    def test_chapter_evidence_and_conflicts(self):
+        self.source()
+        d=Document(self.path)
+        d.paragraphs[-2].text='第一章 概述'
+        d.save(self.path)
+        self.assertEqual(auto_fit.inspect(self.path)['heading_policy']['scheme'],'chapter_cn3')
+        d.add_heading('第2章 结果',1)
+        d.save(self.path)
+        policy=auto_fit.inspect(self.path)['heading_policy']
+        self.assertEqual(policy['source'],'default')
+        self.assertEqual(policy['candidates'],['chapter3','chapter_cn3'])
+
+    def test_declarations_from_draft_only(self):
+        self.source()
+        d=Document(self.path)
+        p=next(p for p in d.paragraphs if p.text=='摘要')
+        p.insert_paragraph_before('学位论文原创性声明')
+        p.insert_paragraph_before('PRIVATE DECLARATION EXAMPLE')
+        d.save(self.path)
+        src=self.root/'draft.docx'
+        doc=Document()
+        for line in ['Paper','姓名：Alice   导师：Bob','原创性声明','My own words.',
+                     '学位论文授权书','Second text.','摘要','摘要正文。','关键词：测试',
+                     'Abstract','Abstract text.','Keywords: test','1 Intro',
+                     'Test [1].','参考文献','[1] Synthetic.']:
+            doc.add_paragraph(line)
+        doc.save(src)
+        args=cli.parser().parse_args(['auto-fit',str(self.path),str(src),'--out',str(self.out)])
+        r=auto_fit.run(args)
+        self.assertEqual(r['front_matter']['declaration_candidates'],1)
+        self.assertEqual(r['front_matter']['manuscript_declarations'],2)
+        self.assertNotIn('PRIVATE',json.dumps(r))
+        xml=Document(self.out)._element.xml
+        self.assertNotIn('PRIVATE',xml)
+        self.assertLess(xml.index('My own words.'),xml.index('Second text.'))
+        decl=[dict(title='声明'),dict(title='授权书')]
+        self.assertTrue(auto_fit.front_pages([[],['声明'],['授权书'],['摘要']],decl))
+        self.assertFalse(auto_fit.front_pages([[],['授权书'],['声明'],['摘要']],decl))
+
+    def test_review_missing_and_ambiguous_declarations(self):
+        from paperfit import draft
+        for title in ['诚信承诺','论文诚信声明书','学位论文知识产权声明书','关于毕业论文（设计）的声明']:
+            self.assertTrue(draft.declaration_title(title))
+        with self.assertRaisesRegex(ValueError,'Empty declaration'):
+            draft.split_front(['原创性声明'])
+        with self.assertRaisesRegex(ValueError,'Ambiguous cover'):
+            draft.split_front(['原创性声明','姓名：Alice'])
