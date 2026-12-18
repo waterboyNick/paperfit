@@ -70,6 +70,7 @@ def register(dest,prefix,ws,dirs):
     start=text.index('[',text.index('```json'))
     text=text[:start]+json.dumps(prefix,ensure_ascii=False)+text[text.index('\n```',start):]
     text+="""
+- 完整论文 plan/2 构建后，若原模板与成稿有可核对的独立摘要或目录标题，使用 `align 参考.docx 构建稿.docx --out 新副本.docx` 对齐分页。已有原生编号用默认 keep。用户要求可编辑编号且核对所有手打前缀连续、层级一致时，追加 `--numbering decimal3`、decimal4 或 chinese4，保留未改的构建稿。已具备 soffice 与 pdftotext 时追加 `--preview`，另有 pdftoppm 时加 `--sheet 对照.png`，逐页查看，区分预览缓存与 Word 实测。无法预览时保留目录域并说明待刷新。遇到歧义不得声称严格还原。
 用户给出论文和模板时先判断两份文件的用途，能从文档判断的信息不要重复询问。仅对副本操作。用自然语言说明输出文件和待确认问题，避免向用户展示安装细节。
 生成、重排与审计不依赖桌面 Word。需要刷新目录时先执行 desktop-check；普通桌面用户确认 Word 空闲后再进行 Word 操作。受限时保留可编辑文件并标明尚未刷新的内容。不要更改系统权限、提权或反复安装。
 """

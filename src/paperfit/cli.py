@@ -242,6 +242,13 @@ def parser():
     w.add_argument("--out",required=True,type=Path)
     w.add_argument("--confirm-idle",action="store_true")
     w.add_argument("--check-edit",action="store_true")
+    al=sub.add_parser("align")
+    al.add_argument("reference",type=Path)
+    al.add_argument("source",type=Path)
+    al.add_argument("--out",required=True,type=Path)
+    al.add_argument("--numbering",choices=("keep","decimal3","decimal4","chinese4"),default="keep")
+    al.add_argument("--sheet",type=Path)
+    al.add_argument("--preview",action="store_true")
     a=sub.add_parser("audit")
     a.add_argument("source",type=Path)
     return p
@@ -253,7 +260,10 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8",errors="backslashreplace")
     a=parser().parse_args(argv)
     try:
-        if a.cmd=="doctor":
+        if a.cmd=="align":
+            from .align import align
+            result=align(a.reference,a.source,a.out,a.numbering,a.preview,a.sheet)
+        elif a.cmd=="doctor":
             result=doctor(math=a.math,work_dir=a.workspace,output_dir=a.output_dir,template_dir=a.template_dir)
         elif a.cmd=="self-test":
             result=self_test(a.math)

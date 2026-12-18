@@ -53,3 +53,5 @@ Ordinary document tasks never install or upgrade a working PaperFit environment.
 - 取得用户确认 Word 已退出后，用固定 launcher 先执行 `word-probe --workspace WORKSPACE --confirm-idle`，再对纯文字/静态图片 DOCX 执行 `word-finalize INPUT.docx --out NEW.docx --confirm-idle`。失败保留具体阶段、HRESULT、消息，与用户交互式会话结果对照；不修改系统，不终止用户 Word，不将 LibreOffice 预览视作 Word 验收。Word 视觉、编辑插入另行确认。
 
 - dev17 Word 自动化只在用户确认已退出 Word 后运行。遇到 WORD_DIALOG、WORD_TIMEOUT、WORD_TEMP_UNUSABLE 或宿主限制时保留原始错误、阶段耗时和清理状态，停止本次调用。不得申请执行策略例外、结束 Word、修改 ACL 或重复请求同一权限。定稿时核对编号与目录。验收原生多级标题时，在 word-finalize 命令追加 `--check-edit`，仅在临时副本插入二级标题，检查编号、目录、重开并丢弃测试副本。仅 edit_insertion=PASS 可报告插入通过。视觉另验。引擎内部使用同一安装的基础 Python 隔离运行 Word 工作进程，Agent 仍只调用固定 launcher。
+
+- 完整论文 plan/2 构建后，若原模板与成稿有可核对的独立摘要或目录标题，使用 `align 参考.docx 构建稿.docx --out 新副本.docx` 对齐分页。已有原生编号用默认 keep。用户要求可编辑编号且核对所有手打前缀连续、层级一致时，追加 `--numbering decimal3`、decimal4 或 chinese4，保留未改的构建稿。已具备 soffice 与 pdftotext 时追加 `--preview`，另有 pdftoppm 时加 `--sheet 对照.png`，逐页查看，区分预览缓存与 Word 实测。无法预览时保留目录域并说明待刷新。遇到歧义不得声称严格还原。
