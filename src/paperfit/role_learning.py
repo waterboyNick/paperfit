@@ -142,9 +142,9 @@ def apply_rule(item,rule):
         p['ind']=ind
     if 'line_spacing' in values:
         line=values['line_spacing']
-        check(isinstance(line,dict) and set(line)=={'mode','value'} and line['mode'] in ('multiple','exact_pt'),'行距模式无效。')
-        exact=line['mode']=='exact_pt'
-        p.setdefault('spacing',{}).update(line=scaled(line['value'],20 if exact else 240,6 if exact else .5,100 if exact else 4),lineRule='exact' if exact else 'auto')
+        check(isinstance(line,dict) and set(line)=={'mode','value'} and line['mode'] in ('multiple','exact_pt','minimum_pt'),'行距模式无效。')
+        exact=line['mode']!='multiple'
+        p.setdefault('spacing',{}).update(line=scaled(line['value'],20 if exact else 240,6 if exact else .5,100 if exact else 4),lineRule={'minimum_pt':'atLeast','exact_pt':'exact','multiple':'auto'}[line['mode']])
     for key,a in (('before_pt','before'),('after_pt','after')):
         if key in values:
             p.setdefault('spacing',{}).update({a:scaled(values[key],20,0,120),a+'Autospacing':'0'})

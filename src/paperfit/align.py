@@ -363,7 +363,7 @@ def contact_sheet(paths, target):
     img.save(target)
 
 
-def align(reference,source,out,scheme='keep',preview=False,sheet=None):
+def align(reference,source,out,scheme='keep',preview=False,sheet=None,*,reconstructed=False):
     if sheet:
         check(preview and sheet.suffix.lower()=='.png' and not sheet.exists()
               and sheet.parent.resolve()==out.parent.resolve(),'Use a new adjacent PNG with --preview')
@@ -376,7 +376,9 @@ def align(reference,source,out,scheme='keep',preview=False,sheet=None):
     except ValueError as exc:
         reference_issue=str(exc)
     changed_tables=table_style(ref,doc)
-    changes=layout(ref,doc)
+    if reconstructed:
+        reference_issue='Semantic reconstruction uses independent front sections'
+    changes={'independent_sections':True} if reconstructed else layout(ref,doc)
     spec=numbering(doc,scheme)
     report=dict(status='PASS',tables_styled=changed_tables,front_breaks=changes,numbering=scheme,desktop_word='NOT_RUN',
                 visual='NOT_RUN',toc='UPDATE_REQUIRED' if rows(doc) else 'NOT_REQUESTED')

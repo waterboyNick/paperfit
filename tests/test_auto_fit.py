@@ -176,3 +176,29 @@ class AutoFit(unittest.TestCase):
             draft.split_front(['原创性声明'])
         with self.assertRaisesRegex(ValueError,'Ambiguous cover'):
             draft.split_front(['原创性声明','姓名：Alice'])
+
+class SemanticAssembly(unittest.TestCase):
+    def test_rebuild_without_legacy_anchors(self):
+        from paperfit import rule_audit
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            source=root/'template.docx'
+            d=Document()
+            d.add_paragraph('正文宋体小四号，行距最小值20磅。')
+            d.add_paragraph('普通段落示例。')
+            d.save(source)
+            review=dict(mode='hybrid',source_sha256=sx.digest(source.read_bytes()),
+                        structure={'body':'d1'},rows=[['body','d0',dict(font_pt=12,minimum_pt=20)]])
+            spec=dict(title='Synthetic title',blocks=[dict(type='heading',text='Start',level=1),
+                      dict(type='paragraph',content=['First paragraph.'])],
+                      thesis=dict(cover=dict(label='学位论文',fields=[]),
+                      abstract=dict(paragraphs=['这是摘要。'],keywords=['测试']),
+                      abstract_en=dict(paragraphs=['Example.'],keywords=['test'])))
+            draft=root/'draft.json'
+            draft.write_text(json.dumps(spec),encoding='utf-8')
+            out=root/'result.docx'
+            r=auto_fit.fit(source,draft,out,dict(name='Author',advisor='Advisor'),review=review)
+            self.assertEqual(r['assembly'],'semantic_reconstruction')
+            self.assertEqual(r['cover']['mode'],'semantic_fields')
+            self.assertEqual(rule_audit.audit(out,{'body':dict(minimum_pt=20)})['counts'],{'MATCH':1})
+            self.assertEqual(rule_audit.audit(out,{'body':dict(exact_pt=20)})['counts'],{'MISMATCH':1})

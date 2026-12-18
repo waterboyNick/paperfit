@@ -15,7 +15,8 @@ ALIGN={'居中':'center','左对齐':'left','居左':'left','右对齐':'right',
 ROLES={'page','body','header','footer','abstract_heading','abstract_body','abstract_en_heading',
        'abstract_en_body','toc_heading','toc1','toc2','toc3','heading1','heading2','heading3','heading4'}
 MARGINS={k+'_cm' for k in ('left','right','top','bottom','header','footer')}
-FIELDS=MARGINS|{'east_asia_font','latin_font','align','font_pt','bold','multiple','exact_pt',
+LINES=("multiple","exact_pt","minimum_pt")
+FIELDS=MARGINS|{'east_asia_font','latin_font','align','font_pt','bold',*LINES,
         'first_line_chars','left_indent_chars','before_pt','after_pt'}
 SKIP={q(k) for k in ('del','moveFrom','sdtPr','instrText','pPrChange','rPrChange')}
 
@@ -104,6 +105,8 @@ def properties(t):
         yield 'multiple',float(m[1] or m[2])
     for m in re.finditer(r'(?:行间?距(?:为|均为|采用|:)?固定(?:值)?|固定(?:行间?距|值))[:为]*(\d+(?:\.\d+)?)(?:磅|pt)',t):
         yield 'exact_pt',float(m[1])
+    for m in re.finditer(r'(?:行间?距[:为采用]*最小值?|最小行间?距)[:为]*(\d+(?:\.\d+)?)(?:磅|pt)',t):
+        yield 'minimum_pt',float(m[1])
 
 
 LEVELS='一二三四'
@@ -221,7 +224,7 @@ def valid(key,v):
         return 6<=v<=72 and (2*v)%1==0
     if key=='multiple':
         return .5<=v<=4 and abs(v*240-round(v*240))<.00001
-    if key=='exact_pt':
+    if key in ('exact_pt','minimum_pt'):
         return 6<=v<=100 and (20*v)%1==0
     return 0<=v<=(20 if key.endswith('chars') else 120) and (v*20)%1==0
 
@@ -262,7 +265,7 @@ def extract(ref,sha,show=False,review=None):
     rules={}
     conflicts=[]
     for (role,key),choices in votes.items():
-        if len(choices)>1 or key in ('multiple','exact_pt') and (role,'multiple' if key=='exact_pt' else 'exact_pt') in votes:
+        if len(choices)>1 or key in LINES and any((role,other) in votes for other in LINES if other!=key):
             conflicts.append(dict(role=role,field=key,choices=[dict(value=v,locations=l) for v,l in choices.items()]))
         else:
             value,locs=next(iter(choices.items()))
@@ -281,7 +284,7 @@ def extract(ref,sha,show=False,review=None):
             else:
                 rules.pop(role,None)
             for k in scoped.get(role,{}):
-                used.add((role,'line' if k in ('multiple','exact_pt') else k))
+                used.add((role,'line' if k in LINES else k))
         cited={loc for group in scoped.values() for item in group.values() for loc in item['locations']}
         for pos,text in locations(ref):
             loc=pos['part']+'#'+str(pos['paragraph'])
@@ -295,20 +298,21 @@ def extract(ref,sha,show=False,review=None):
             role,k,v,loc=(d[k] for k in ('role','field','value','location'))
             check(isinstance(role,str) and isinstance(k,str) and isinstance(loc,str) and role in ROLES and k in FIELDS and (role=='page')==(k in MARGINS) and loc in sources and (v is None or valid(k,v)),
                   'Unknown rule, invalid value or missing evidence')
-            identity=(role,'line' if k in ('multiple','exact_pt') else k)
+            identity=(role,'line' if k in LINES else k)
             check(identity not in used,'Duplicate decision')
             used.add(identity)
             group=rules.setdefault(role,{})
-            if k in ('multiple','exact_pt'):
+            if k in LINES:
                 group.pop('multiple',None)
                 group.pop('exact_pt',None)
+                group.pop('minimum_pt',None)
             if v is None:
                 group.pop(k,None)
             else:
                 group[k]=dict(value=v,locations=[loc],origin='review')
     for conflict in conflicts:
         field=conflict['field']
-        conflict['resolved_by_review']=bool(review and (conflict['role'],'line' if field in ('multiple','exact_pt') else field) in used)
+        conflict['resolved_by_review']=bool(review and (conflict['role'],'line' if field in LINES else field) in used)
     return dict(source_sha256=sha,rules=rules,conflicts=conflicts,review_locations=unresolved,
                 sources=sources,review_required=True)
 
@@ -345,8 +349,8 @@ def apply(report,profile,styles,geometry):
         for key,row in sorted(items.items(),key=lambda kv: kv[0].endswith('_chars')):
             value=row['value']
             field=key
-            if key in ('multiple','exact_pt'):
-                field,value='line_spacing',dict(mode=key if key=='exact_pt' else 'multiple',value=value)
+            if key in LINES:
+                field,value='line_spacing',dict(mode=key,value=value)
             if front:
                 entry=deepcopy(styles[role])
                 entry['values'][field]=value

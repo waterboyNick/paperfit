@@ -400,9 +400,16 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None,
         source = root/'reference.docx'
         source.write_bytes(path.read_bytes())
         view = align.passive_reference(source)
-        group,sec = cover.region(view)
-        inner = transfer.inner_region(view,group)
-        item,report = infer(source,sec,review)
+        semantic=isinstance(review,dict) and 'structure' in review
+        if semantic:
+            from . import hybrid_plan
+            check(not approved,'Semantic field reconstruction does not import approved artwork')
+            inner=None
+            item,report=hybrid_plan.infer(source,review)
+        else:
+            group,sec = cover.region(view)
+            inner = transfer.inner_region(view,group)
+            item,report = infer(source,sec,review)
 
         if imported:
             from . import draft
@@ -410,6 +417,10 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None,
             spec = root/'draft.json'
             spec.write_text(json.dumps(data),encoding='utf-8')
         manuscript = cli.read_json(spec)
+        if semantic:
+            report['cover']=hybrid_plan.fill_cover(manuscript,values,report)
+            spec=root/'structured.json'
+            spec.write_text(json.dumps(manuscript),encoding='utf-8')
         if values.get('body_header'):
             manuscript['thesis']['body_header'] = values['body_header']
             spec = root/'with_header.json'
@@ -429,7 +440,8 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None,
         if imported:
             draft.restore(doc,equations)
         title = next(p.text for p in doc.paragraphs if p.style.style_id=='PFPlancover_title')
-        report['cover'] = cover.insert(doc,group,list(cover.graphics(source,group)),dict(values,title=title),approved)
+        if not semantic:
+            report['cover'] = cover.insert(doc,group,list(cover.graphics(source,group)),dict(values,title=title),approved)
         front = report['front_matter']
         if inner:
             front['inner_cover'] = transfer.insert_inner(doc,inner,dict(values,title=title))
@@ -446,7 +458,7 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None,
                 report['cover']['spacing_compacted'] = True
         final = root/'output.docx'
         image = root/'preview.png' if sheet else None
-        report.update(align.align(source,raw,final,'keep',preview,image))
+        report.update(align.align(source,raw,final,'keep',preview,image,reconstructed=semantic))
         check(cli.audit_document(final)['status']=='PASS','Final document audit failed')
         result = Document(final)
         actual = [p.text for p in result.paragraphs if p.style.style_id in
@@ -519,11 +531,12 @@ def cli_json(path):
 def run(args):
     from .auto_cover import KEYS
     if args.cmd=='requirements':
-        ref=sx.Reference(args.reference)
-        sha=sx.digest(args.reference.read_bytes())
+        check(not (getattr(args,'assembly',False) or getattr(args,'previous',None)) or getattr(args,'packet',None)=='hybrid',
+              'Use --packet hybrid for structure review')
+        ref,sha=rl.reference(args.reference)
         if getattr(args,'packet',None):
             from . import harness_rules
-            return harness_rules.packet(ref,sha,args.packet)
+            return harness_rules.packet(ref,sha,args.packet,getattr(args,'assembly',False),cli_json(getattr(args,'previous',None)))
         return written.extract(ref,sha,args.show_text,cli_json(getattr(args,'rules',None)))
     if args.cmd=='audit-rules':
         from . import rule_audit

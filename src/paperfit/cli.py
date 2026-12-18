@@ -251,6 +251,8 @@ def parser():
     basis=req.add_mutually_exclusive_group()
     basis.add_argument("--packet",choices=("plain","hybrid"))
     basis.add_argument("--rules",type=Path)
+    req.add_argument("--assembly",action="store_true")
+    req.add_argument("--previous",type=Path)
     req.add_argument("--show-text",action="store_true")
     audit_rules=sub.add_parser("audit-rules")
     audit_rules.add_argument("reference",type=Path)
