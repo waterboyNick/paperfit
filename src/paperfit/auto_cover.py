@@ -12,7 +12,9 @@ from .thesis_structure import check
 
 q = sx.q
 ALIASES = {
-    'title_en':'外文题目 英文题目 英文标题 课题名称（英文）',
+    'grade_major':'年级与专业 年级专业','name_id':'姓名与学号 姓名学号',
+    'station':'站点名称 教学点', 'period':'起止日期 起止时间',
+    'title_en':'Title 外文题目 英文题目 英文标题 课题名称（英文）',
     'title':'题目 论文题目 中文题目 中文标题 课题名称 论文（设计）题目 毕业论文题目',
     'name':'姓名 作者 学生 学生姓名 论文作者 作者姓名',
     'id':'学号 学生学号', 'college':'学院 所在学院 院系 学院（系） 所属学院',
@@ -25,7 +27,7 @@ ALIASES = {
 }
 KEYS = {k:v for v,names in ALIASES.items() for k in names.split()}
 LABEL = re.compile('('+'|'.join(map(re.escape,sorted(KEYS,key=len,reverse=True)))+r')[:：]')
-KIND = re.compile(r'^(?:[\u4e00-\u9fff]{2,14}大学)?(?:本科生?|届)?毕业(?:设计|论文)(?:[（(](?:论文|设计)[）)])?$')
+KIND = re.compile(r'^(?:[0-9Xx]{4}届)?(?:[\u4e00-\u9fff]{2,14}大学)?(?:本科生?|届)?毕业(?:设计|论文)(?:[（(](?:论文|设计)[）)])?(?:报告)?$')
 # Only passive formatting. Do not serialize source runs, drawings, fields, markup or links.
 ALLOWED = set(('tblPr tblW jc tblInd tblBorders tblCellMar tblLayout tblGrid gridCol trPr trHeight '
                'tcPr tcW tcBorders tcMar vAlign gridSpan vMerge top bottom left right insideH insideV '
@@ -65,7 +67,7 @@ def region(view):
         for j in reversed(range(max(0,i-12),i)):
             t = strings[j]
             if blocks[j].xpath('.//w:sectPr|.//w:br[@w:type="page"]') or (t and not
-                    re.match(r'^(?:编号|分类号|[\u4e00-\u9fff]{2,14}大学$)',t)):
+                    re.match(r'^(?:编号|分类号|[\u4e00-\u9fff]{2,14}大学(?:继续教育学院)?$|涉密论文☐公开论文☐$)',t)):
                 break
             start = j
         stop = i+1
@@ -81,8 +83,13 @@ def region(view):
         while stop>i+1 and not strings[stop-1] and not blocks[stop-1].xpath('.//w:tbl'):
             stop -= 1
         group = blocks[start:stop]
+        for block in group:
+            if block.tag==q('p') and not text(block):
+                label = Paragraph(block,view._body).style.name
+                if label and label.casefold() in ('title','标题'):
+                    block.set('empty-title','1')
         s = ''.join(strings[start:stop])
-        if '指导' in s and re.search('姓名|学生|论文作者|学号',s):
+        if '指导' in s and re.search('姓名|学生|作者|学号',s):
             return group,1+sum(bool(n.xpath('.//w:sectPr')) for n in blocks[:start])
     raise ValueError('No supported outer cover with author and advisor fields')
 
@@ -110,6 +117,8 @@ def graphics(path,group):
 
 
 def field_value(k,values,report):
+    if k in ('grade_major','name_id'):
+        return '    '.join(field_value(part,values,report) for part in k.split('_'))
     if k not in values or not values[k]:
         report['unfilled'].append(k)
         return '________'
@@ -122,6 +131,18 @@ def rewrite(t,values,report):
         return ''
     if t.startswith('届') and KIND.fullmatch(t):
         return field_value('year',values,report)+t
+    if re.fullmatch('涉密论文☐公开论文☐',t):
+        return '涉密论文 ☐    公开论文 ☐'
+    if t.endswith('大学继续教育学院'):
+        return field_value('institution',values,report)+'继续教育学院'
+    if re.match('^题目[（(]',t):
+        return field_value('title',values,report)
+    if re.match(r'^完成日期[0-9Xx]',t):
+        return '完成日期：'+field_value('date',values,report)
+    if t in KEYS:
+        return t+'：'+field_value(KEYS[t],values,report)
+    if re.match('^[0-9Xx]{4}届',t) and KIND.fullmatch(t):
+        return field_value('year',values,report)+t[4:]
     if KIND.fullmatch(t):
         base = re.sub('^.*大学','',t)
         return (values.get('institution','') if t!=base else '')+base
@@ -180,6 +201,10 @@ def make_p(doc,src,value,kind):
     if kind=='cell' and (value.rstrip(':：') in KEYS or len(value)>16):
         font.size=Pt(min(font.size.pt,12 if len(value)>5 else 13))
         fmt.first_line_indent = fmt.left_indent = fmt.right_indent = Pt(0)
+    if '☐' in value:
+        fmt.first_line_indent = fmt.left_indent = fmt.right_indent = Pt(0)
+        fmt.alignment = 2
+        font.size = Pt(11)
     if kind=='field' and re.match(r'^(题目|论文|课题名称)',value):
         font.size=Pt(min(font.size.pt,17))
         fmt.line_spacing=1.35
@@ -245,6 +270,10 @@ def insert(doc,group,assets,values,approved):
         body.remove(p)
     report = dict(filled=[],unfilled=[],omitted_blocks=0,images=0,tables=0)
     check(set(approved)<={h for _,h,_ in assets},'Approved image not found in selected cover')
+    blank_title = next((i for i,b in enumerate(group) if b.tag==q('p') and not text(b)
+                       and b.get('empty-title')=='1'),None)
+    if any('题目' in text(p) for b in group for p in lines(b)):
+        blank_title = None
     for i,block in enumerate(group):
         box = re.sub(r'\s+','',''.join(block.xpath('.//w:txbxContent//w:t/text()')))
         code = re.search(r'学校代码[：:\s]*(\d{4,6})',box)
@@ -290,7 +319,7 @@ def insert(doc,group,assets,values,approved):
             report['tables'] += 1
         else:
             t = text(block)
-            v = rewrite(t,values,report)
+            v = field_value("title",values,report) if i==blank_title else rewrite(t,values,report)
             if not v and (images or t):
                 continue
             kind = ('heading' if KIND.fullmatch(t) else 'title' if v==values.get('title')

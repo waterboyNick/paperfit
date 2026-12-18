@@ -66,9 +66,14 @@ def metadata(lines):
 def import_docx(path):
     word_desktop.gate(path)
     ref = sx.Reference(path)
+    for name,raw in ref.pkg.items():
+        if re.fullmatch(r'word/(?:header|footer)\d*\.xml',name):
+            part = sx.xml(raw)
+            check(not sx.txt(part).strip() and not part.xpath('.//w:drawing|.//w:pict|.//w:fldChar',namespaces=sx.NS),
+                  'Nonempty draft header/footer requires review')
     body = ref.doc.find(q('body'))
     reserved = ('drawing pict object altChunk sdt fldSimple fldChar instrText del ins moveFrom moveTo '
-                'hyperlink footnoteReference endnoteReference sym txbxContent AlternateContent subDoc').split()
+                'hyperlink footnoteReference endnoteReference commentReference customXml smartTag contentPart txbxContent sym AlternateContent subDoc').split()
     for node in body.iter():
         check(sx.local(node.tag) not in reserved,'Unsupported draft content: '+sx.local(node.tag))
     entries = []
@@ -81,6 +86,9 @@ def import_docx(path):
             entries.append(('table',matrix(node)))
             continue
         check(node.tag==q('p'),'Unexpected main story element')
+        check(all(t.getparent().tag==q('r') and t.getparent().getparent() is node
+                  or any(a.tag in MATH for a in t.iterancestors()) for t in node.iter(q('t'))),
+              'Unexpected nested text in draft')
         text = paragraph(node)
         maths = [e for e in node if e.tag in MATH]
         if any(e.tag in MATH for e in node.iter()):
@@ -103,7 +111,8 @@ def import_docx(path):
     zh,en,bib = [anchor(s) for s in ('摘要[:：]?','abstract[:：]?','参考文献[:：]?')]
     check(0<zh<en<bib and all(k!='table' for k,t in entries[:en+1]+entries[bib:]),'Draft section order')
     fields = metadata([t for k,t in entries[1:zh]])
-    thesis = {'cover':dict(institution=fields.get('institution','待核对'),label='本科毕业论文')}
+    check(not any(k=='table' for k,t in entries[:en]),'Unexpected front table')
+    thesis = {'cover':dict(label='本科毕业论文',**({'institution':fields['institution']} if 'institution' in fields else {}))}
     for role,start,end,label in [('abstract',zh,en,'关键词'),('abstract_en',en,bib,'key\\s*words')]:
         matches = [(i,re.fullmatch(label+r'\s*[:：]\s*(.+)',t,re.I))
                    for i,(typ,t) in enumerate(entries[start+1:end],start+1) if typ!='table']

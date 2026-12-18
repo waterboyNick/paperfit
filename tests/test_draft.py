@@ -62,3 +62,23 @@ class Draft(unittest.TestCase):
         self.d.save(self.path)
         with self.assertRaisesRegex(ValueError,'hash'):
             fidelity.score(self.path,self.path,{'source_sha256':'changed'})
+
+    def test_reject_unrecoverable_header(self):
+        self.d.sections[0].header.paragraphs[0].text='Keep this'
+        with self.assertRaisesRegex(ValueError,'header/footer'):
+            self.read()
+
+    def test_fidelity_detects_change_beyond_first_paragraph(self):
+        from docx.shared import Pt
+        a=self.d.styles.add_style('AWLearnedBody',1)
+        p=self.d.add_paragraph('first',a)
+        p.runs[0].font.size=Pt(12)
+        self.d.save(self.path)
+        target=dict(source_sha256=sx.digest(self.path.read_bytes()),
+                    samples=dict(body=dict(section=1,block=len(self.d._element.body)-2)))
+        other=self.path.with_name('other.docx')
+        self.d.add_paragraph('second',a).runs[0].font.size=Pt(14)
+        self.d.save(other)
+        score=fidelity.score(self.path,other,target)['roles']['body']['size']
+        self.assertFalse(score['match'])
+        self.assertEqual(score['matches'],1)

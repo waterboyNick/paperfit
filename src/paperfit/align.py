@@ -97,7 +97,7 @@ def anchors_for(src, out):
             if p.style.style_id.lower().startswith('toc') and p.style.style_id[-1:].isdigit():
                 continue
             t=key(p.text)
-            if t and t in (label,key(out[j].text)):
+            if t and (t in (label,key(out[j].text)) or (role=="toc_heading" and t=="目次")):
                 exact.append(i)
             elif re.fullmatch(re.escape(label)+r'[(（][^()（）]{1,100}[)）](?:[:：].*)?',t):
                 annotated.append(i)

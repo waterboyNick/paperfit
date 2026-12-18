@@ -192,10 +192,24 @@ Word 退出后最多再观察约 15 秒，发现进程已退出即继续。
     paperfit auto-inspect reference.docx --graphics-dir local-review
     paperfit auto-fit reference.docx manuscript.json --fields fields.json --out candidate.docx --preview --sheet preview.png
 
-文稿使用 build 的完整 thesis JSON，标题按语义给出，不带手打编号。Agent 根据初稿整理正文和中英文摘要。命令不会直接把未标注的原稿 DOCX 转成 JSON。第二条命令会重新检测，不需要输入样本序号或学校名称来选择代码分支。
+文稿使用 build 的完整 thesis JSON，标题按语义给出，不带手打编号。Agent 根据初稿整理正文和中英文摘要。简单初稿可直接提供 DOCX，支持范围见下。第二条命令会重新检测，不需要输入样本序号或学校名称来选择代码分支。
 
 - 新的 local-review 目录仅用于本地查看封面候选图。确认用户同意并逐图核对，只有校名图或校徽可追加 `--approved-image 对应的sha256`，多张重复参数。不给参数时不复制图片。签名、照片及无关图形一律排除。仅支持内嵌 PNG 或 JPEG。图形按像素重新编码，移除元数据，浮动定位改为行内。
 - 中文论文题目来自 manuscript.json 的 title。机构、日期、姓名、导师等从 thesis.cover 及 fields 标签提取。可选 fields.json 为扁平字符串字典，支持 institution、name、advisor、id、title_en、college、major、grade、year、class、major_class、department、rank、direction、date、code、classification、udc、security、company、reviewer、advisor2。只填写已知信息。缺少题目、姓名或导师时先补齐。其他未提供的值显示空线并列入 unfilled。
 - 按学位标题及字段组合定位外封面。保留支持的表格、单元格、段落与文字样式，复杂文本框、自由形状、内封、签名与声明页不自动移植。omitted_blocks 记录未使用的独立文字块。核对是否有必要的副标题等内容需要另行处理。
 - 自动提取正文、可用的标题与中英文摘要样本和分区页面几何。samples 记录位置，fallback_roles 标明没有独立取样的角色。编号采用 decimal3，前置罗马、正文十进制。未推断校规。原模板只允许 XML_ONLY 时只查看输出预览。
 - 预览依赖及限制同 align。此路径的预览适合封面后紧接中文摘要的稿件。检测到封面超页时仅压缩封面间距，并在 spacing_compacted 记录。预览验证首页题目、作者、导师与第二页摘要，以及目录显示缓存。无渲染工具时省略 --preview 与 --sheet，分页和目录待复核。格式一致性、最终页码与可编辑性仍需桌面确认。
+
+### 直接接收 Word 初稿
+
+    paperfit auto-fit reference.docx draft.docx --out candidate.docx --preview --sheet preview.png
+
+对可识别的单篇初稿，运行期自动创建中间稿，结束后清理。原文件保留。标题应为第一个非空段，封面元数据按行或连续空格分隔，随后是独立的摘要、关键词行、Abstract、Keywords 行、正文和参考文献。标题使用 Word 标题级别或连续十进制编号。支持方括号单篇数字引文、顺序文献、简单矩形表格及表前独立的“表1 题注”。保留可验证的独立原生 OMML 公式，不把 MathType 转成 OMML。检测到复杂对象、行内公式、表格合并、现有域、非空页眉页脚等情况时请检查原件，勿自动删减。此路径按内容重新排版，不保留原始富文本标记。
+
+额外封面键包括 station、period。姓名学号、年级专业组合按模板的标签合并。检查报告中 draft 的 unused_cover_keys 和 overridden_cover_keys 以及 cover 的遗漏与待审字段。空白正文样式回退标为 body_style_only。桌面验证另行进行。
+
+### 格式回读
+
+    paperfit fidelity reference.docx candidate.docx locations.json
+
+使用独立核对过的 source_sha256 及 samples 对象。每个样本包含从 1 开始的 section，从 0 开始的 block，及可选的 run。支持 body、heading1、heading2、abstract_body、abstract_en_body。每个角色的各输出段都符合才算对应属性匹配。读取段落样式和直接格式，取指定文字或最长文字片段，忽略纸面渲染替换、字符样式和列表缩进。首行按字号换算，容许 10 twip 差异。没有行距时按单倍，缺失或无可测段落的属性记为 null。该结果仅描述抽样 XML 格式，不能推断整篇校规符合率。

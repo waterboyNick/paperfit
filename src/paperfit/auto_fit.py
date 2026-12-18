@@ -37,6 +37,9 @@ def front_style(entry, item):
     for attr in ('before','after'):
         if attr in spacing:
             values[attr+'_pt'] = int(spacing[attr])/20
+    if 'line' not in spacing:
+        # No direct or inherited line setting in this reference paragraph.
+        entry['values']['line_spacing'] = dict(mode='multiple',value=1.0)
     if 'line' in spacing and spacing.get('lineRule','auto') in ('auto','exact'):
         exact = spacing.get('lineRule')=='exact'
         values['line_spacing'] = dict(mode='exact_pt' if exact else 'multiple',
@@ -150,6 +153,8 @@ def infer(path,cover_section):
             text = ''.join(p.xpath('./w:r/w:t/text()',namespaces=sx.NS)).strip()
             if s!=indices[z] or not inline and re.match(r'^(?:关键词|key\s*words|abstract|目录)',text,re.I):
                 break
+            if '删除本提示' in text or '使用后删除' in text:
+                continue
             if not inline and (len(text)<4 or re.search(r'^(?:[（(]?空一行|空\d|标题与|上空|下空|author:)',text,re.I)):
                 continue
             item = pick(p,z+'_body')
@@ -171,11 +176,21 @@ def infer(path,cover_section):
             tail = tail[threshold+1:]
         texts = {align.key(''.join(p.xpath('./w:r/w:t/text()'))) for p in tail}
         candidates = [(s,b,p) for s,b,p in rows if s==floor and align.key(sx.txt(p)) in texts]
+    # A list of figures, symbols or terms may intervene before chapter one.
+    front_lists = ('插图和附表清单','图表清单','主要符号注释表','术语表','符号说明')
+    if candidates and align.key(sx.txt(candidates[0][2])) in front_lists:
+        start = next((j for j,(_,_,p) in enumerate(candidates)
+                      if re.match('^第[一1]章',align.key(sx.txt(p)))),None)
+        check(start is not None,'Cannot locate first chapter after front lists')
+        candidates = candidates[start:]
     samples = {}
+    chapter = next((s for s,b,p in candidates if ref.heading_level(p)==1),None)
     for s,b,p in candidates:
         text = sx.txt(p).strip()
+        if re.match(r'^(样式[:：]|示例[:：]|[（(](图|表|注|公式)|设置公式|光标在|资料来源|脚注序号|段落文字格式|引用格式[:：])',text):
+            continue
         if re.search(r'[.．…—-]{3,}|^参考文献标注|^论文题目|^（注|^[一二三四]级标题[：:]',text): continue
-        if re.match('^(参考文献|致谢|附录)',align.key(text)) and 'body' in samples:
+        if re.match('^(参考文献|致谢|附录)',align.key(text)) and (chapter or 'body' in samples or 'heading1' in samples):
             break
         if ref.name(ref.sid(p)).lower().startswith(('toc','目录')) or '\t' in text or p.find('./'+q('r')+'/'+q('tab')) is not None:
             continue
@@ -193,8 +208,18 @@ def infer(path,cover_section):
             samples[role] = item
         if {'body','heading1','heading2','heading3'} <= samples.keys():
             break
-    check('body' in samples,'No reliable body paragraph after TOC')
-    indices['body'] = positions['body']['section']
+    empty_style = None
+    if 'body' not in samples and chapter:
+        idx = chapter
+        blocks = sections[idx-1][1]
+        spaces = [p for p in blocks if p.tag==q('p') and not sx.txt(p).strip() and
+                  ref.sid(p)==ref.default and not ref.heading_level(p) and rl.allowed_paragraph(p)]
+        if len(spaces)>=3 and len({ref.sid(p) for p in spaces})==1:
+            empty_style = ref.role(ref.sid(spaces[0]),[], 'defined_unused',['Empty body style only'])
+    check('body' in samples or empty_style,'No reliable body paragraph after TOC')
+    indices['body'] = idx if empty_style else positions['body']['section']
+    if empty_style:
+        samples['body'] = empty_style
     profile = ref.extract(indices['body'])
     profile.update(roles=samples,numbering=[],source_sha256=sha,source_default_style='Normal')
     pages = {z:dict(format='upperRoman',start=1 if z=='abstract' else None) for z in zones}
@@ -205,7 +230,7 @@ def infer(path,cover_section):
     tp.validate(plan)
     check(sha==sx.digest(path.read_bytes()),'Reference changed during detection')
     return dict(name='candidate',schema=templates.PLAN_SCHEMA,profile=profile,thesis_plan=plan,
-                status='EXTRACTED_REVIEW_REQUIRED'), dict(samples=positions,sections=indices,
+                status='EXTRACTED_REVIEW_REQUIRED'), dict(samples=positions,sections=indices,body_style_only=bool(empty_style),
                 fallback_roles=sorted((set(rl.ROLES)|set(styles))-positions.keys()),
                 default_policy=['decimal3','upperRoman/decimal'])
 
@@ -252,7 +277,9 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
         result = Document(final)
         if imported:
             draft.verify(result,data,equations,expected)
-            report['draft'] = dict(stats,content_check='PASS')
+            report['draft'] = dict(stats,content_check='PASS',
+                                   unused_cover_keys=sorted(set(imported[1])-set(report['cover']['filled'])),
+                                   overridden_cover_keys=sorted(k for k,v in imported[1].items() if values.get(k)!=v))
         audit_ref = sx.Reference(final)
         check(ts.numbering_audit(audit_ref,audit_ref.ps,cli.read_json(spec),'decimal3'),
               'Native heading list and source manuscript differ')

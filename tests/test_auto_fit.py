@@ -113,3 +113,18 @@ class AutoFit(unittest.TestCase):
             r.append(n)
             runs.append(r)
         self.assertEqual(auto_fit.select_run(runs,range(4),'abstract_heading'),0)
+
+    def test_combined_labels_and_year(self):
+        fields=dict(self.values,id='123',year='2030',major='Physics',grade='2026')
+        report=dict(filled=[],unfilled=[],omitted_blocks=0)
+        self.assertIn('123',auto_cover.rewrite('姓名与学号',fields,report))
+        self.assertIn('Physics',auto_cover.rewrite('年级专业',fields,report))
+        self.assertEqual(auto_cover.rewrite('20XX届本科毕业论文',fields,report),'2030届本科毕业论文')
+        self.assertEqual(auto_cover.rewrite('题目（三号）',fields,report),'NEW TITLE')
+
+    def test_toc_alias(self):
+        self.source()
+        d=Document(self.path)
+        next(p for p in d.paragraphs if p.text=='目录').text='目 次'
+        d.save(self.path)
+        self.assertIn('toc',auto_fit.inspect(self.path)['sections'])
