@@ -268,7 +268,26 @@ def extract(ref,sha,show=False,review=None):
             value,locs=next(iter(choices.items()))
             rules.setdefault(role,{})[key]=dict(value=value,locations=locs,origin='parsed')
     used=set()
-    if review is not None:
+    if isinstance(review,dict) and 'rows' in review:
+        from . import harness_rules as h
+        scoped=h.validated(ref,sha,review)
+        for role in h.ROLES:
+            group=rules.get(role,{})
+            for k in h.FIELDS:
+                group.pop(k,None)
+            group.update(scoped.get(role,{}))
+            if group:
+                rules[role]=group
+            else:
+                rules.pop(role,None)
+            for k in scoped.get(role,{}):
+                used.add((role,'line' if k in ('multiple','exact_pt') else k))
+        cited={loc for group in scoped.values() for item in group.values() for loc in item['locations']}
+        for pos,text in locations(ref):
+            loc=pos['part']+'#'+str(pos['paragraph'])
+            if loc in cited:
+                sources[loc]=dict(pos,**({'text':text} if show else {}))
+    elif review is not None:
         check(isinstance(review,dict) and review.get('source_sha256')==sha and
               isinstance(review.get('decisions'),list),'Rule review must match the template')
         for d in review['decisions']:

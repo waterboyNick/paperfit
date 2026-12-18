@@ -137,3 +137,47 @@ class Requirements(unittest.TestCase):
         self.assertFalse(r['conflicts'])
         self.assertEqual(r['rules']['heading1']['font_pt']['value'],15)
         self.assertEqual(r['rules']['heading3']['font_pt']['value'],14)
+
+    def test_full_harness_review_is_scoped(self):
+        from paperfit import harness_rules as h
+        self.inspect('正文宋体小四号，段前6磅。','下一段说明','四号黑体')
+        ref=sx.Reference(self.path)
+        sha=sx.digest(self.path.read_bytes())
+        raw=h.packet(ref,sha,'plain')
+        enriched=h.packet(ref,sha,'hybrid')
+        self.assertNotIn('candidates',raw)
+        self.assertIn('body',enriched['candidates'])
+        self.assertIn('d1',enriched['evidence'])
+        response=dict(source_sha256=sha,mode='hybrid',rows=[['heading2','d2',{'font_pt':14}]])
+        learned=written.extract(ref,sha,review=response)
+        self.assertEqual(learned['rules']['heading2']['font_pt']['value'],14)
+        self.assertNotIn('font_pt',learned['rules']['body'])
+        self.assertIn('before_pt',learned['rules']['body'])
+        self.assertNotIn('text',learned['sources']['document#2'])
+
+    def test_reject_bad_harness_evidence_and_duplicates(self):
+        self.inspect('正文小四号。')
+        ref=sx.Reference(self.path)
+        sha=sx.digest(self.path.read_bytes())
+        row=['body','d0',{'font_pt':12}]
+        for rows in ([],[row,row],[['body','d9',{'font_pt':12}]],
+                     [['body','d0',{'multiple':1,'exact_pt':15}]],
+                     [['body','d0',{'bold':1}]], [['page','d0',{'font_pt':12}]]):
+            with self.assertRaises(ValueError):
+                written.extract(ref,sha,review=dict(source_sha256=sha,mode='plain',rows=rows))
+        with self.assertRaises(ValueError):
+            written.extract(ref,sha,review=dict(source_sha256='wrong',mode='plain',rows=[row]))
+
+    def test_cli_harness_round_trip(self):
+        from paperfit import cli,auto_fit
+        self.inspect('正文小四号，首行缩进2字符。')
+        def run(*args):
+            return auto_fit.run(cli.parser().parse_args(['requirements',str(self.path),*args]))
+        packet=run('--packet','hybrid')
+        response={k:packet[k] for k in ('mode','source_sha256')}
+        response['rows']=[['body','d0',dict(font_pt=12,first_line_chars=2)]]
+        path=self.path.with_suffix('.json')
+        path.write_text(json.dumps(response),encoding='utf-8')
+        rules=run('--rules',str(path))['rules']['body']
+        self.assertEqual(rules['font_pt']['origin'],'harness_hybrid')
+        self.assertEqual(rules['first_line_chars']['locations'],['document#0'])

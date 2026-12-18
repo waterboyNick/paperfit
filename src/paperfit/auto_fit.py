@@ -520,7 +520,11 @@ def run(args):
     from .auto_cover import KEYS
     if args.cmd=='requirements':
         ref=sx.Reference(args.reference)
-        return written.extract(ref,sx.digest(args.reference.read_bytes()),args.show_text)
+        sha=sx.digest(args.reference.read_bytes())
+        if getattr(args,'packet',None):
+            from . import harness_rules
+            return harness_rules.packet(ref,sha,args.packet)
+        return written.extract(ref,sha,args.show_text,cli_json(getattr(args,'rules',None)))
     if args.cmd=='audit-rules':
         from . import rule_audit
         ref=sx.Reference(args.reference)
