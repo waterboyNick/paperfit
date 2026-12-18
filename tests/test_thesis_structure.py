@@ -58,6 +58,17 @@ class StructureV2(unittest.TestCase):
         self.assertEqual([ts.headings(s,'chinese4')[i][2] for i in range(9)],['一、','（一）','1.','（1）','（2）','（二）','1.','二、','（一）'])
         self.assertEqual(self.ref.read_bytes(),self.before)
         self.assertNotIn('PRIVATE_',json.dumps(item,ensure_ascii=False));self.assertNotIn('PRIVATE_',sx.package(out)['word/document.xml'].decode())
+    def test_chinese_chapter_with_decimal_descendants(self):
+        self.review['structure']['heading_numbering']='chapter_cn3'
+        _,s,out,_=self.build()
+        self.assertEqual([x[2] for x in ts.headings(s,'chapter_cn3')],
+                         ['第一章','1.1','1.1.1',None,None,'1.2','1.2.1','第二章','2.1'])
+        ref=sx.Reference(out)
+        self.assertTrue(ts.numbering_audit(ref,ref.ps,s,'chapter_cn3'))
+        legal=ref.num.findall('.//'+sx.q('isLgl'))[-1]
+        legal.getparent().remove(legal)
+        self.assertFalse(ts.numbering_audit(ref,ref.ps,s,'chapter_cn3'))
+
     def test_decimal_three_unnumbered_fourth(self):
         self.review['structure']['heading_numbering']='decimal3';item,s,out,r=self.build()
         ref=sx.Reference(out);self.assertTrue(ts.numbering_audit(ref,ref.section_blocks()[-1][1],s,'decimal3'))
