@@ -304,7 +304,7 @@ def prepare(profile,page_mode='manuscript',chapter_breaks=False,grid=False):
         # In reference mode, recover observed typography and paragraph layout instead
         # of applying manuscript-oriented normalizations to observed prose roles.
         # Math/object geometry and notes retain safe engine-specific rules.
-        if page_mode=='reference' and key in source and source[key]['origin'] in ('observed','reviewed_rule') and key not in ('equation','figure','note'):
+        if page_mode=='reference' and key in source and source[key]['origin'] in ('observed','reviewed_rule','written_candidate') and key not in ('equation','figure','note'):
             p=merge(p,source[key]['p'])
             if profile.get('reviewed_role_typography') and 'ind' in source[key]['p']:
                 p['ind']=deepcopy(source[key]['p']['ind'])

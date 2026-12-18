@@ -8,7 +8,7 @@ from pathlib import Path
 
 from docx import Document
 
-from . import transfer, align, role_learning as rl, style_extraction as sx, templates
+from . import written, transfer, align, role_learning as rl, style_extraction as sx, templates
 from . import thesis_plan as tp, thesis_structure as ts
 
 q, check = sx.q, ts.check
@@ -169,7 +169,7 @@ def select_run(runs,choices,role):
     return max(choices,key=lambda n:len(sx.txt(runs[n]).strip()))
 
 
-def infer(path,cover_section):
+def infer(path,cover_section,review=None):
     ref,sha = rl.reference(path)
     view = align.passive_reference(path)
     marker = Document()
@@ -346,6 +346,9 @@ def infer(path,cover_section):
         policy['scheme'] = policy['scheme'][:-1]+'4'
     profile = ref.extract(indices['body'])
     profile.update(roles=samples,numbering=[],source_sha256=sha,source_default_style='Normal')
+    requirements = written.extract(ref,sha,review=review)
+    geometry={z:tp.geometry(sections[i-1][0]) for z,i in indices.items()}
+    written.apply(requirements,profile,styles,geometry)
     pages = {z:dict(format='upperRoman',start=1 if z=='abstract' else None) for z in zones}
     pages.update(declaration=dict(format='none',start=None),cover=dict(format='none',start=None),body=dict(format='decimal',start=1))
     page_sources = {}
@@ -362,13 +365,13 @@ def infer(path,cover_section):
             pages[zone]['start'] = 1
         previous = pages[zone]['format']
     plan = dict(schema=tp.SCHEMA_V2,source_sha256=sha,styles=styles,body_title=False,reference_new_page=False,
-                geometry={z:tp.geometry(sections[i-1][0]) for z,i in indices.items()},
+                geometry=geometry,
                 structure=dict(page_numbers=pages,abstract_modes=modes,heading_numbering=policy['scheme'],cover_table=None))
     tp.validate(plan)
     check(sha==sx.digest(path.read_bytes()),'Reference changed during detection')
     return dict(name='candidate',schema=templates.PLAN_SCHEMA,profile=profile,thesis_plan=plan,
                 status='EXTRACTED_REVIEW_REQUIRED'), dict(samples=positions,sections=indices,body_style_only=bool(empty_style),
-                story_samples=stories, fallback_roles=sorted((set(rl.ROLES)|set(styles))-positions.keys()-stories.keys()),
+                written=requirements,story_samples=stories, fallback_roles=sorted((set(rl.ROLES)|set(styles))-positions.keys()-stories.keys()),
                 heading_policy=policy,front_matter=front,
                 front_number_formats=page_sources,
                 default_policy=([policy['scheme']] if policy['source']=='default' else [])+
@@ -385,7 +388,7 @@ def front_pages(pages, declarations, offsets=None, inner=False):
                for i,d in zip(offsets,declarations,strict=True))
 
 
-def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None):
+def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None,review=None):
     from . import auto_cover as cover, cli
     check(out.suffix.lower()=='.docx' and not out.exists(),'New DOCX output required')
     if sheet:
@@ -399,7 +402,7 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
         view = align.passive_reference(source)
         group,sec = cover.region(view)
         inner = transfer.inner_region(view,group)
-        item,report = infer(source,sec)
+        item,report = infer(source,sec,review)
 
         if imported:
             from . import draft
@@ -459,6 +462,8 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None)
         check(ts.numbering_audit(audit_ref,audit_ref.ps,manuscript,report['heading_policy']['scheme']),
               'Native heading list and source manuscript differ')
         report['native_numbering'] = 'PASS'
+        from . import rule_audit
+        report['written_audit'] = rule_audit.audit(final,report['written']['rules'])
         check(len(result.inline_shapes)>=report['cover']['images'],'Missing approved graphic')
         check(len([p for p in result.paragraphs if p._p.xpath('./w:pPr/w:numPr/w:numId')])==
               len([p for p in doc.paragraphs if p._p.xpath('./w:pPr/w:numPr/w:numId')]),'Numbering changed')
@@ -507,8 +512,27 @@ def inspect(path,graphics_dir=None):
     return report
 
 
+def cli_json(path):
+    return json.loads(path.read_text(encoding='utf-8-sig')) if path else None
+
+
 def run(args):
     from .auto_cover import KEYS
+    if args.cmd=='requirements':
+        ref=sx.Reference(args.reference)
+        return written.extract(ref,sx.digest(args.reference.read_bytes()),args.show_text)
+    if args.cmd=='audit-rules':
+        from . import rule_audit
+        ref=sx.Reference(args.reference)
+        sha=sx.digest(args.reference.read_bytes())
+        if args.expectations:
+            return rule_audit.audit(args.output,written.expectations(cli_json(args.expectations),sha))
+        requirements=written.extract(ref,sha,review=cli_json(getattr(args,"rules",None)))
+        result=rule_audit.audit(args.output,requirements['rules'])
+        result['conflicts']=requirements['conflicts']
+        result['review_locations']=requirements['review_locations']
+        result['review_required']=True
+        return result
     if args.cmd=='auto-inspect':
         return inspect(args.reference,args.graphics_dir)
     if getattr(args,'preserve',False):
@@ -530,4 +554,4 @@ def run(args):
         extra = json.loads(args.fields.read_text(encoding='utf-8-sig'))
         check(isinstance(extra,dict),'Expected a cover field dictionary')
         values.update(extra)
-    return fit(args.reference,args.source,args.out,values,args.approved_image,args.preview,args.sheet,imported)
+    return fit(args.reference,args.source,args.out,values,args.approved_image,args.preview,args.sheet,imported,cli_json(getattr(args,"rules",None)))
