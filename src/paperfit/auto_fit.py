@@ -210,7 +210,7 @@ def infer(path,cover_section):
                 default_policy=['decimal3','upperRoman/decimal'])
 
 
-def fit(path,spec,out,values,approved=(),preview=False,sheet=None):
+def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None):
     from . import auto_cover as cover, cli
     check(out.suffix.lower()=='.docx' and not out.exists(),'New DOCX output required')
     if sheet:
@@ -224,9 +224,16 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None):
         group,sec = cover.region(align.passive_reference(source))
         item,report = infer(source,sec)
         templates.atomic_json(templates.path_for('candidate',root),item)
+        if imported:
+            from . import draft
+            data,_,equations,expected,stats = imported
+            spec = root/'draft.json'
+            spec.write_text(json.dumps(data),encoding='utf-8')
         raw = root/'built.docx'
         cli.build_document(spec,raw,template='candidate',root=root)
         doc = Document(raw)
+        if imported:
+            draft.restore(doc,equations)
         title = next(p.text for p in doc.paragraphs if p.style.style_id=='PFPlancover_title')
         report['cover'] = cover.insert(doc,group,list(cover.graphics(source,group)),dict(values,title=title),approved)
         doc.save(raw)
@@ -243,6 +250,9 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None):
         report.update(align.align(source,raw,final,'keep',preview,image))
         check(cli.audit_document(final)['status']=='PASS','Final document audit failed')
         result = Document(final)
+        if imported:
+            draft.verify(result,data,equations,expected)
+            report['draft'] = dict(stats,content_check='PASS')
         audit_ref = sx.Reference(final)
         check(ts.numbering_audit(audit_ref,audit_ref.ps,cli.read_json(spec),'decimal3'),
               'Native heading list and source manuscript differ')
@@ -294,13 +304,21 @@ def run(args):
     from .auto_cover import KEYS
     if args.cmd=='auto-inspect':
         return inspect(args.reference,args.graphics_dir)
-    data = json.loads(args.source.read_text(encoding='utf-8-sig'))
+    imported = None
+    if args.source.suffix.lower()=='.docx':
+        from . import draft
+        imported = draft.import_docx(args.source)
+        data = imported[0]
+    else:
+        data = json.loads(args.source.read_text(encoding='utf-8-sig'))
     metadata = data['thesis']['cover']
     values = {KEYS[f['label'].strip().rstrip('：:')]:f['value'] for f in metadata.get('fields',[])
               if f['label'].strip().rstrip('：:') in KEYS}
     values.update({k:metadata[k] for k in ('institution','date') if k in metadata})
+    if imported:
+        values.update(imported[1])
     if args.fields:
         extra = json.loads(args.fields.read_text(encoding='utf-8-sig'))
         check(isinstance(extra,dict),'Expected a cover field dictionary')
         values.update(extra)
-    return fit(args.reference,args.source,args.out,values,args.approved_image,args.preview,args.sheet)
+    return fit(args.reference,args.source,args.out,values,args.approved_image,args.preview,args.sheet,imported)
