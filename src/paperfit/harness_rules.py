@@ -56,8 +56,10 @@ def validated(ref,sha,response):
           v.startswith('d') and v in evidence for k,v in anchors.items()),'Invalid structure evidence')
     if not response['rows']:
         front={v for k,v in anchors.items() if k not in ROLES}
-        check(mode=='hybrid' and any(k in ROLES and front-{v} for k,v in anchors.items()),
-              'Empty rules require distinct front and body structure evidence')
+        cover_only={'title','name','advisor','declaration'}
+        separate_cover=cover_only<=anchors.keys() and len({anchors[k] for k in cover_only})==4
+        check(mode=='hybrid' and (separate_cover or any(k in ROLES and front-{v} for k,v in anchors.items())),
+              'Empty rules require separate cover and declaration or front and body evidence')
     result={}
     for row in response['rows']:
         check(isinstance(row,list) and len(row)==3,'Expected [role, location, fields]')
