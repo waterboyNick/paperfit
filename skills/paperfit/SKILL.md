@@ -61,3 +61,10 @@ Ordinary document tasks never install or upgrade a working PaperFit environment.
 - 用户要求重建封面及跨节页眉页脚，或稿件含独立行 PNG/JPEG、纯文字脚注、文末纯文本附录与致谢时，优先按上一步完成结构复核。用 `auto-inspect 模板.docx --rules 结构.json --graphics-dir 新目录` 核对候选封面图形，仅对获准本地复用的图形逐一传入 --approved-image SHA256。用 `auto-fit 模板.docx 初稿.docx --rich --rules 结构.json --out 新稿.docx --preview`，有补充字段用 --fields。无 LibreOffice 时可省略 --preview，并标明未核验分页。报告未填写的字段、默认样式、页码回退、图形和脚注数、规则差异及缺失的结构样本。候选稿需复核，不宣称原样复刻。仅封面样本无法确定正文要求。复杂对象超出上述范围时保留原稿并用 --preserve。
 - 有学校 DOCX 和完整论文初稿时，先用 `auto-inspect 模板.docx --graphics-dir 新建本地核图目录`，对于有中英文摘要、关键词、顺序数字引文和参考文献的简单初稿，直接调用 `auto-fit 模板.docx 初稿.docx --out 新稿.docx`，无需手写 JSON。复杂初稿含图片、MathType、合并表格、现有域时保留原件，使用 `auto-fit 模板.docx 初稿.docx --preserve --out 保留结构候选.docx` 仅调整可识别段落格式，核对 objects、crossrefs、roles_formatted，提示封面、页眉、目录和编号均沿用原稿。引用告警保留并说明。不得删除公式、插图、脚注或引文来通过检查。已有结构化文稿时可沿用 `auto-fit 模板.docx 文稿.json --out 新稿.docx`，自动取样并重建外封面。已确认可复用的校名或校徽逐一追加 `--approved-image SHA256`，必须在本地看过图形并有用户授权，勿自动批准全部候选。用 `--fields 字段.json` 补充已知字段，缺失项不虚构。有预览依赖时加 `--preview --sheet 预览.png`。该命令已执行 align，不重复处理。核对 story_samples 的样式来源、heading_policy.levels 的逐级编号依据和 front_matter 的声明候选数、初稿声明数、疑似内封。只用初稿提供的声明文字，缺页须提示，勿代签或代填授权。查看未填字段、缺失图形与复核提示，仅交付新副本，禁止把自动候选标为审核通过。详见 docs/THESIS.md。
 - 完整论文 plan/2 构建后，若原模板和成稿含可核对的摘要或目录（含方括号行内摘要），使用 `align 参考.docx 构建稿.docx --out 新副本.docx` 对齐分页。已有原生编号用默认 keep。用户要求可编辑编号且核对所有手打前缀连续、层级一致时，追加 `--numbering decimal3`、decimal4 或 chinese4，保留未改的构建稿。已具备 soffice 与 pdftotext 时追加 `--preview`，另有 pdftoppm 时加 `--sheet 对照.png`，逐页查看，区分预览缓存与 Word 实测。无法预览时保留目录域并说明待刷新。遇到 XML_ONLY 时仅检查成稿预览，禁止将该模板交给 Word 或其他渲染器；遇到 review_spacers 时明确说明空行撑页需复核。不得声称严格还原。
+
+
+## 现有文稿的判断与复核
+
+- 先判断文稿用途。模板里的示例、教学说明、不同学位的条款可能冲突，结合用户要求与上下文识别适用范围。不要按学校名称或上次选择套用。短报告保留原结构，基础版识别为完整论文时自动分节。需要调整时读 docs/REFORMAT.md，借助 inspect 和 --review 自行调整论文结构、段落角色或单张表，勿让用户写配置。
+- 复核学校模板时，按 docs/THESIS.md 可用 appendix 及 numbering 独立决定附录、图、表、公式编号。对照证据复查 written.review_locations、content_review.agent_review_locations、声明差异和缺失字段。检查未自动覆盖的要求，不猜测适用学位，不代签或擅改声明。只把需要本人决定的事项交给用户。
+- 核对输出内容、分页与目录。check-toc 稿件.docx --pdf 稿件.pdf 可复核同一份预览。换电脑重排或旧目录有偏差时，check-toc 稿件.docx --out 新副本.docx 可按本机分页另存并复查。不要把不同环境的页码拼在一起。需要给出配套 PDF 时从同一次排版生成。无法验证的项目单列。

@@ -304,21 +304,101 @@ def page_map(doc, pages):
     return result
 
 
+def _toc_targets(doc, toc):
+    """Bind only if the ordered heading text and levels identify each target."""
+    after=False
+    result=[]
+    last=toc[-1]._p
+    for p in doc.paragraphs:
+        if not after:
+            after=p._p is last
+            continue
+        level=prop(p,'outlineLvl')
+        if level is None or level.get(q('val')) not in ('0','1','2'):
+            continue
+        if len(result)==len(toc):
+            break
+        row=toc[len(result)]
+        label=key(row.text.split('\t')[0])
+        title=key(p.text)
+        if not title or not (label==title or (prop(p,'numPr') is not None and label.endswith(title))):
+            return []
+        if int(row.style.style_id[-1])!=1+int(level.get(q('val'))):
+            return []
+        result.append(p)
+    return result if len(toc)==len(result) else []
+
+
 def cache(doc, numbers):
+    """Cache verified pages inside the TOC, with native heading PAGEREF links."""
     toc = rows(doc)
-    check(len(toc)==len(numbers) and len([n for n in doc._element.iter(q('instrText'))
+    check(toc and len(toc)==len(numbers) and len([n for n in doc._element.iter(q('instrText'))
           if (n.text or '').strip().startswith('TOC ')])==1, 'Expected one generated TOC')
-    for p,n in zip(toc,numbers):
+    targets=_toc_targets(doc,toc)
+    marks=list(doc._element.iter(q('bookmarkStart')))
+    names={m.get(q('name'),'').casefold() for m in marks}
+    next_id=max([int(m.get(q('id'))) for m in marks if m.get(q('id'),'').isdecimal()],default=0)+1
+    for i,(p,n) in enumerate(zip(toc,numbers)):
         check('\t' not in p.text and not p._p.xpath('.//w:hyperlink'), 'TOC already refreshed')
         sec = next(s for s in doc.sections if s._sectPr is p._p.xpath('following::w:sectPr')[0])
         width = sec.page_width-sec.left_margin-sec.right_margin-(sec.gutter or 0)
         tabs=p.paragraph_format.tab_stops
         tabs.clear_all()
         tabs.add_tab_stop(width,WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
-        end = p._p.xpath('./w:r[w:fldChar[@w:fldCharType="end"]]')
-        run = p.add_run('\t'+str(n))
+        end=p._p.xpath('./w:r[w:fldChar[@w:fldCharType="end"]]')
+        if targets:
+            p.add_run('\t')
+            while f'pftoc{next_id}' in names:
+                next_id+=1
+            target=targets[i]._p
+            name=f'PFToc{next_id}'
+            target.insert(int(target.pPr is not None),sx.elt('bookmarkStart',dict(id=next_id,name=name)))
+            target.append(sx.elt('bookmarkEnd',dict(id=next_id)))
+            next_id+=1
+            p.add_run()._r.append(sx.elt('fldChar',dict(fldCharType='begin',dirty='true')))
+            code=sx.elt('instrText')
+            code.text=f' PAGEREF {name} \\h '
+            code.set('{http://www.w3.org/XML/1998/namespace}space','preserve')
+            p.add_run()._r.append(code)
+            p.add_run()._r.append(sx.elt('fldChar',dict(fldCharType='separate')))
+            p.add_run(str(n))
+            p.add_run()._r.append(sx.elt('fldChar',dict(fldCharType='end')))
+        else:
+            p.add_run('\t'+str(n))
         if end:
-            end[0].addprevious(run._r)
+            p._p.append(end[0])
+    return len(targets)
+
+
+def recache(doc, numbers):
+    """Update PaperFit's own result runs only. Reject manually edited structures."""
+    toc=rows(doc)
+    check(len(toc)==len(numbers) and toc,'No matching TOC')
+    cached=['\t' in p.text for p in toc]
+    if not any(cached):
+        return cache(doc,numbers)
+    check(all(cached),'Mixed TOC cache')
+    links=doc._element.xpath('.//w:instrText[starts-with(normalize-space(.),"PAGEREF ")]')
+    targets=_toc_targets(doc,toc)
+    if links:
+        check(len(links)==len(toc)==len(targets),'Ambiguous TOC links')
+    for i,(p,n) in enumerate(zip(toc,numbers)):
+        check(re.fullmatch(r'[^\t]+\t\d+',p.text) and not p._p.xpath('./w:hyperlink|./w:fldSimple'),
+              'Unrecognized TOC result')
+        result=p._p.xpath('./w:r/w:t')[-1]
+        check(result.text==p.text.split('\t')[1],'Unexpected TOC number run')
+        if links:
+            name=links[i].text.strip().split()[1]
+            check(links[i].getparent().getparent() is p._p and re.fullmatch(r'PFToc\d+',name)
+                  and name in targets[i]._p.xpath('./w:bookmarkStart/@w:name'),'Unrecognized TOC link')
+            result.text=str(n)
+        else:
+            # PaperFit v18 used one tab and one static number after the label.
+            tab=p._p.xpath('./w:r/w:tab')
+            check(len(tab)==1 and tab[0].getparent() is result.getparent() and
+                  list(result.getparent())==[tab[0],result],'Unexpected TOC page cache')
+            p._p.remove(result.getparent())
+    return len(links) if links else cache(doc,numbers)
 
 
 def locate_front(pages, label):

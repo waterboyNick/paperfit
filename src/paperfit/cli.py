@@ -290,6 +290,11 @@ def parser():
     al.add_argument("--numbering",choices=("keep","decimal3","decimal4","chinese4"),default="keep")
     al.add_argument("--sheet",type=Path)
     al.add_argument("--preview",action="store_true")
+    pages=sub.add_parser("check-toc",help="核对排版稿目录，可另存为适合本机分页的副本")
+    pages.add_argument("source",type=Path)
+    other=pages.add_mutually_exclusive_group()
+    other.add_argument("--pdf",type=Path)
+    other.add_argument("--out",type=Path)
     a=sub.add_parser("audit")
     a.add_argument("source",type=Path)
     return p
@@ -304,6 +309,9 @@ def main(argv=None):
         if a.cmd=="format":
             from . import delivery
             result=delivery.run(a)
+        elif a.cmd=="check-toc":
+            from .rich_fit import audit_toc
+            result=audit_toc(a.source,a.pdf,out=a.out)
         elif a.cmd=="fidelity":
             from . import fidelity
             result=fidelity.score(a.reference,a.output,read_json(a.locations))

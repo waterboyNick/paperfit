@@ -167,6 +167,9 @@ def verify(prefix,dirs,check_default=False):
         require(copy.is_file() and basic.get('word_profile')=='CN_REPORT' and
                 basic.get('nonformat_xml_equal') is True,'Built-in reformat check failed')
         call('audit',copy)
+        public=call('format',src.with_suffix('.docx'),'--out',Path(tmp)/'formatted.docx')
+        require(public.get('word_profile')=='CN_REPORT' and public.get('audit',{}).get('status')=='PASS',
+                'Installed format check failed')
         if check_default and listing.get('default'):
             other=Path(tmp)/'default.docx'
             default_sample(src,dirs['home'],listing['default'])

@@ -25,7 +25,7 @@ def learn(path):
     return sorted(examples)
 
 
-def apply(doc,template):
+def apply(doc,template,decision=None):
     """Use the last (body) section's text width for native center/right tabs."""
     paragraphs=doc.paragraphs
     equations=[p for p in paragraphs if p._p.xpath('./m:oMath') and not p.text.strip()]
@@ -33,6 +33,8 @@ def apply(doc,template):
         return dict(count=0,numbers=[])
     evidence=learn(template)
     sep=evidence[0] if len(evidence)==1 else None
+    if decision:
+        sep=None if decision['mode']=='defer' else decision['mode']
     section=doc.sections[-1]
     width=section.page_width-section.left_margin-section.right_margin-(section.gutter or 0)
     check(width>0,'No room for native equations')
@@ -80,4 +82,5 @@ def apply(doc,template):
         p.add_run(')')
         numbers.append(str(chapter)+sep+str(number))
         next_id+=1
-    return dict(count=len(equations),numbers=numbers,separators=evidence,review_required=len(evidence)>1)
+    return dict(count=len(equations),numbers=numbers,separators=evidence,decision=decision,
+                review_required=decision['mode']=='defer' if decision else len(evidence)>1)

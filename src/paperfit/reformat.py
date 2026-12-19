@@ -18,7 +18,7 @@ q = sx.q
 # styles, emphasis, superscripts, breaks, and all object markup are retained.
 P = ('spacing', 'ind', 'jc')
 R = ('rFonts', 'sz', 'szCs')
-ROLES = {'title', 'body', 'abstract', 'keywords', 'heading1', 'heading2', 'heading3',
+ROLES = {'title', 'body', 'abstract', 'keywords', 'heading1', 'heading2', 'heading3', 'heading4',
          'caption', 'cell', 'reference', 'note'}
 SCHEMA = 'paperfit-reformat-review/1'
 
@@ -128,7 +128,11 @@ def inspect(path):
         role, reason = classify(ref, p)
         rows.append({'index': i, 'section':members.get(p), 'style': ref.name(ref.sid(p)), 'role': role,
                      'reason': reason, 'preview': sx.txt(p)[:160]})
-    return {'schema': SCHEMA, 'source_sha256': sx.digest(Path(path).read_bytes()),
+    tables=[dict(index=i,rows=len(t.findall(q('tr'))),
+                 columns=len(t.xpath('./w:tblGrid/w:gridCol',namespaces=sx.NS)),
+                 preview=[sx.txt(c)[:48] for c in t.xpath('./w:tr[1]/w:tc',namespaces=sx.NS)[:8]])
+            for i,t in enumerate(ref.doc.findall('./w:body/w:tbl',sx.NS))]
+    return {'schema': SCHEMA, 'tables':tables, 'source_sha256': sx.digest(Path(path).read_bytes()),
             'paragraphs': rows, 'overrides': {}, 'sections': len(list(ref.doc.iter(q('sectPr'))))}
 
 
@@ -213,7 +217,7 @@ def neutral(doc, changed, geometry):
     return E.tostring(root,method='c14n')
 
 
-def geometry_change(doc, geo):
+def geometry_change(doc, geo, *, measured=False):
     sections = list(doc.iter(q('sectPr')))
     require(len(sections)==1, '多节文档暂只支持文字排版；不能自动统一页边距。')
     se = sections[0]
@@ -228,7 +232,7 @@ def geometry_change(doc, geo):
     require(all(int(new['pgMar'].get(k,'0'))>=0 for k in ('left','right','top','bottom','gutter')), '不支持负页边距。')
     if any(old[k]!=new[k] for k in old):
         require(not doc.xpath('.//*[local-name()="anchor" or local-name()="pict" or local-name()="txbxContent"]'), '存在浮动对象；保留原页面布局。')
-        require(not (width(new)<width(old) and doc.xpath('.//w:tbl|.//w:object|.//w:drawing|.//*[local-name()="oMath"]',namespaces=sx.NS)), '缩窄页面可能导致表格或公式溢出；保留原页面布局。')
+        require(not (not measured and width(new)<width(old) and doc.xpath('.//w:tbl|.//w:object|.//w:drawing|.//*[local-name()="oMath"]',namespaces=sx.NS)), '缩窄页面可能导致表格或公式溢出；保留原页面布局。')
     changed = {}
     for k in old:
         values = {a:v for a,v in new[k].items() if old[k].get(a)!=v}
@@ -247,7 +251,7 @@ def chinese_layout():
     Builder.configure_layout(doc,PROFILES['CN_REPORT'],True)
     names={'body':'Normal', **{f'heading{i}':f'Heading {i}' for i in range(1,5)}}
     effective={}
-    for role in sorted(ROLES | {'heading4'}):
+    for role in sorted(ROLES):
         style=doc.styles[names.get(role,'AW '+role.title())].element
         pp=sx.props(sx.child(style,'pPr'),sx.P_ATTR)
         rp=sx.props(sx.child(style,'rPr'),sx.R_ATTR)
@@ -442,7 +446,7 @@ def page_footer(pkg, doc):
     return extra
 
 
-def apply(source, profile, output, *, review=None, page_layout=False, section_index=None):
+def apply(source, profile, output, *, review=None, page_layout=False, section_index=None, publication=False):
     source, output = Path(source), Path(output)
     require(output.suffix.lower()=='.docx' and source.resolve()!=output.resolve() and not output.exists(), '请使用新的 DOCX 输出路径。')
     source_hash = sx.digest(source.read_bytes())
@@ -450,12 +454,20 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
     original = ref.doc
     doc = deepcopy(original)
     builtin=profile is None
+    if publication:
+        from . import basic_layout
+        require(builtin and section_index is None and not page_layout, '自动页面适配只适用于基础版整稿。')
+        policy=basic_layout.options(review)
     if builtin:
         effective,geo=chinese_layout()
     else:
         effective, geo, _ = sx.prepare(profile,page_mode='reference')
     ps = paragraphs(doc)
     overrides = reviewed_overrides(source,review,len(ps))
+    if publication:
+        protected={ps[i] for i,v in overrides.items() if v=='preserve'}
+        tables=basic_layout.candidates(doc,policy,protected)
+        headers={p for table in tables for p in table.find(q('tr')).iter(q('p'))}
     members=section_members(ref)
     if section_index is not None:
         require(type(section_index) is int and 1<=section_index<=len(ref.section_blocks()), '目标分节序号不正确。')
@@ -487,9 +499,17 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
         if role is None or role not in observed:
             preserved[reason if role is None else 'role_not_observed_in_template']+=1
             continue
+        if publication and role=='cell' and i not in overrides:
+            table=next(p.iterancestors(q('tbl')),None)
+            if table not in tables:
+                preserved['original_table']+=1
+                continue
         pp,rp = effective[role]
         pvals = {k:pp[k] for k in P if k in pp}
         heading=builtin and (role=='title' or role.startswith('heading'))
+        if heading and publication and policy.get('headings')=='preserve':
+            preserved['heading']+=1
+            continue
         if heading:
             pr=old.find(q('pPr'))
             for key in ('keepNext','keepLines'):
@@ -506,9 +526,14 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
         for j,run in enumerate(plain_runs(p)):
             vals = {k:rp[k] for k in R if k in rp}
             oldrp = run.find(q('rPr'))
+            if publication and role=='cell' and p in headers:
+                # Removing colored header shading requires a visible foreground.
+                vals.update(color=rp['color'],b={'val':'1'},bCs={'val':'1'})
             if heading:
+                if publication:
+                    vals.update(color=rp['color'],i={'val':'0'},iCs={'val':'0'})
                 for key in ('b','bCs'):
-                    if key in rp and sx.child(oldrp,key) is None:
+                    if key in rp and (publication or sx.child(oldrp,key) is None):
                         vals[key]=rp[key]
             # Preserve explicit relative sizing of superscript/subscript and
             # special symbol fonts. Their content/character roles are semantic.
@@ -525,9 +550,9 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
                 edit['r'][j] = list(vals)
         changed[i]=edit
         counts[role]+=1
-    require(changed or page_layout, '没有可安全重排的段落；请检查角色映射和模板。')
-    # Use CN_REPORT paper size for simple single-section drafts. Do not resize
-    # existing figures, tables, floating anchors, section or column layouts.
+    require(changed or page_layout or (publication and tables), '没有可安全重排的段落；请检查角色映射和模板。')
+    # The conservative reformat command only changes paper for plain drafts.
+    # The end-user format path separately measures eligible inline content.
     section=doc.find(q('body')+'/'+q('sectPr'))
     auto_page=(builtin and section_index is None and section is not None
                and len(list(doc.iter(q('sectPr'))))==1
@@ -535,7 +560,17 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
                and section.find(q('pgSz')).get(q('orient'),'portrait')=='portrait'
                and not doc.xpath('.//w:tbl|.//w:object|.//w:drawing|.//w:pict|.//w:txbxContent|'
                                  './/w:cols[@w:num>1 or w:col]|.//*[local-name()="oMath"]',namespaces=sx.NS))
-    geometry = geometry_change(doc,geo) if page_layout or auto_page else {}
+    layout_notes=[]
+    academic_tables=[]
+    resized_images=0
+    if publication:
+        # Compare paragraph typography before any table or image work. Each
+        # subsequent pass has its own, narrower allowance for XML changes.
+        require(neutral(original,changed,{})==neutral(doc,changed,{}), '正文非排版内容发生变化。')
+        auto_page,academic_tables,resized_images=basic_layout.apply(doc,ref.pkg,geo,policy,protected,tables,layout_notes)
+        original=deepcopy(doc)
+        changed={}
+    geometry = geometry_change(doc,geo,measured=publication) if page_layout or auto_page else {}
     require(neutral(original,changed,geometry)==neutral(doc,changed,geometry), '非排版 XML 结构发生变化，拒绝输出。')
     # Optional structural additions happen strictly after the typography-only
     # comparison. Each has its own checks. Never reserialize untouched parts.
@@ -572,7 +607,8 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
             'page_number_added':bool(extra),'reference_review':links,
             'native_ole_parts_preserved':sum(n.startswith('word/embeddings/') for n in ref.pkg),
             'nonformat_xml_equal':True,'reference_conversion':'LINKED' if links.get('converted') else 'NOT_PERFORMED',
-            'desktop_word':'NOT_RUN',
-            'limitations':['Original fields, headings/lists, equations, images, table geometry and non-main-story content retained.',
-                           'Bold/italic/color, character-styled runs and object paragraphs retained; unknown roles require review.',
+            'desktop_word':'NOT_RUN','academic_tables':academic_tables,'resized_images':resized_images,
+            'layout_notes':layout_notes,
+            'limitations':['Original fields, numbering, equations, media assets and existing non-main-story content retained.',
+                           'Character-styled runs remain untouched; unknown roles require review.',
                            'Pagination may change; visual conformity requires review.']}

@@ -87,9 +87,15 @@ def _set_cache(spans,f,number):
     pieces[0].text=number
 
 
-def apply(doc,reference_path):
+def apply(doc,reference_path,decisions=None):
     """Transform only PaperFit's fresh, globally numbered captions."""
     modes=learn(reference_path)
+    for family,guess in modes.items():
+        decision=(decisions or {}).get(family.lower())
+        if decision:
+            value=decision['mode']
+            guess.update(source='ambiguous' if value=='defer' else 'agent',
+                         separator=value if value in ('.','-') else '',decision=decision)
     report=dict(modes=modes,labels=0,references=0,
                 review_required=any(v['source']=='ambiguous' for v in modes.values()))
     if not any(v['separator'] for v in modes.values()):

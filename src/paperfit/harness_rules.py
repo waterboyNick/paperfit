@@ -35,7 +35,8 @@ def packet(ref,sha,mode,assembly=False,previous=None):
         out['conflicts']=[c for c in result['conflicts'] if c['role'] in ROLES and c['field'] in FIELDS]
     if assembly:
         w.check(hybrid,'Assembly needs hybrid review')
-        out['task']+=STRUCTURE
+        from . import appendix, numbering_review
+        out['task']+=STRUCTURE+appendix.GUIDANCE+numbering_review.TASK
         if previous is not None:
             validated(ref,sha,previous)
             w.check(previous.get('source_sha256')==sha and previous.get('mode')==mode,'Previous response mismatch')
@@ -46,11 +47,19 @@ def packet(ref,sha,mode,assembly=False,previous=None):
 def validated(ref,sha,response):
     """Validate all rows before replacing any scoped prediction."""
     check=w.check
-    check(isinstance(response,dict) and {'source_sha256','mode','rows'}<=set(response)<={'source_sha256','mode','rows','structure'}
+    check(isinstance(response,dict) and {'source_sha256','mode','rows'}<=set(response)<={'source_sha256','mode','rows','structure','appendix','numbering'}
           and response['source_sha256']==sha and isinstance(response['rows'],list),
           'Invalid Harness response or template hash')
     mode=response['mode']
     evidence=packet(ref,sha,mode,'structure' in response)['evidence']
+    if 'numbering' in response:
+        from . import numbering_review
+        check(mode=='hybrid' and 'structure' in response,'Numbering needs assembly review')
+        numbering_review.validate(response['numbering'],evidence)
+    if 'appendix' in response:
+        from . import appendix
+        check(mode=='hybrid' and 'structure' in response,'Appendix decisions need assembly review')
+        appendix.validate(response['appendix'],evidence)
     anchors=response.get('structure',{})
     check(isinstance(anchors,dict) and all(k in ANCHORS and isinstance(v,str) and
           v.startswith('d') and v in evidence for k,v in anchors.items()),'Invalid structure evidence')

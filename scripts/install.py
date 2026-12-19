@@ -221,6 +221,9 @@ description: 使用本地 PaperFit 生成可编辑 Word、学习学校参考模�
 不要重复安装、改动全局 PATH、复制编码器源码或调用其他 Python。模板和设置通过本地 launcher 持久保存。只在用户授权的工作区读写。升级仅使用维护者批准的新版源码与显式维护流程，不能覆盖现有模板或自动升级。
 
 - 用户只交初稿说“帮我排版”时，运行 `format 稿件.docx` 自动另存为中文基础版，已有学校要求优先遵循。新建结构化文档用 `build SOURCE.json --builtin --out NEW.docx`。不让用户编写配置文件，不自动沿用上次学校的格式。已有稿件不需要打开 Word。
+- 先判断文稿用途。模板里的示例、教学说明、不同学位的条款可能冲突，结合用户要求与上下文识别适用范围。不要按学校名称或上次选择套用。短报告保留原结构，基础版识别为完整论文时自动分节。需要调整时读 docs/REFORMAT.md，借助 inspect 和 --review 自行调整论文结构、段落角色或单张表，勿让用户写配置。
+- 复核学校模板时，按 docs/THESIS.md 可用 appendix 及 numbering 独立决定附录、图、表、公式编号。对照证据复查 written.review_locations、content_review.agent_review_locations、声明差异和缺失字段。检查未自动覆盖的要求，不猜测适用学位，不代签或擅改声明。只把需要本人决定的事项交给用户。
+- 核对输出内容、分页与目录。check-toc 稿件.docx --pdf 稿件.pdf 可复核同一份预览。换电脑重排或旧目录有偏差时，check-toc 稿件.docx --out 新副本.docx 可按本机分页另存并复查。不要把不同环境的页码拼在一起。需要给出配套 PDF 时从同一次排版生成。无法验证的项目单列。
 - `doctor`：环境检查；需要公式时 `doctor --math`。先查实际能力，不能只看 PATH。
 - `template inspect REF.docx`：检查分节；`template learn REF.docx --name NAME [--section N]`：提取代表节；`template default NAME`：设置默认模板；`template list`：查看模板。
 - `build SOURCE.json --out NEW.docx [--template NAME]`：按 docs/INPUT.md 构造中间文稿，不改用户原文、不编造引文；毕业论文的封面、摘要、目录及分节见 docs/THESIS.md；收到参考 Word 先执行 `template diagnose` 判断支持范围。若不能完整学习，可核对代表节并用 `template body-inspect REFERENCE.docx --section N` 获取样本索引，经实际确认后 `template learn REFERENCE.docx --name NAME --review REVIEW.json`；参见 docs/TEMPLATE_DIAGNOSIS.md。若 thesis-inspect 返回 cover_table_review 对象，实际核对为双列字段表及几何后才设 approved=true，不复制旧标签和值。三节参考稿先使用 `template thesis-inspect` 保存本地检查 JSON，实际核对角色并确认后使用 `template thesis-learn REFERENCE.docx --name NAME --review REVIEW.json`；新稿继续用 --template 或默认模板，未学习角色如实提示。需要国标时提供真实文献元数据并选择 `--citation-style gbt7714-2015` 或 `gbt7714-2025`，按学校要求确认版本。目录 `UPDATE_REQUIRED` 必须告知用户。

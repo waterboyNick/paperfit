@@ -76,7 +76,7 @@ def restore_end_spacing(doc,lines):
         p=next(it,None)
 
 
-def prepare(path,plain):
+def prepare(path,plain,appendix_plan=None):
     pkg=word_desktop.gate(path)
     doc=Document(path)
     notes=pkg.get('word/footnotes.xml')
@@ -124,6 +124,9 @@ def prepare(path,plain):
                 check(notes and token not in slots,'Missing note part')
                 slots[token]=('note',obj.get(q('id')),None)
             r.text=token
+    if appendix_plan is not None:
+        from . import appendix
+        appendix.apply(doc,tail,end_sections(tail),notes,appendix_plan)
     doc.save(plain)
     imported=draft.import_docx(plain)
     imported[0]['thesis'].update(end_sections(tail))
@@ -311,7 +314,7 @@ def keep_short_groups(doc):
                 entries[-1].paragraph_format.keep_together=True
 
 
-def page_numbers(doc,pages):
+def page_numbers(doc,pages,*,details=False):
     """Match headings in the body only, even when the TOC spans several pages."""
     labels=[p.text.split('\t')[0] for p in align.rows(doc)]
     check(labels and len(set(map(align.key,labels)))==len(labels),'Missing or duplicate TOC labels')
@@ -334,7 +337,73 @@ def page_numbers(doc,pages):
         check(page,'Empty body page')
         if page[-1].isdecimal() and str(start+offset) not in (page[0],page[-1]):
             raise ValueError('Rendered body page number differs from section policy')
-    return [n+start for n in locations]
+    numbers=[n+start for n in locations]
+    return (numbers,pages[front:body_start]) if details else numbers
+
+
+def toc_verification(doc,pages,scope='local_render'):
+    """Compare DOCX cache and visible PDF rows against the actual body headings."""
+    numbers,front=page_numbers(doc,pages,details=True)
+    mismatches=[]
+    for row,actual in zip(align.rows(doc),numbers):
+        label,_,cache=row.text.partition('\t')
+        cached=int(cache) if cache.isdecimal() else None
+        pattern=re.compile(re.escape(align.key(label))+r'[.·…⋯。．]*(\d+)')
+        hits=[int(m[1]) for page in front for line in page if (m:=pattern.fullmatch(line))]
+        printed=hits[0] if len(hits)==1 else None
+        if printed!=actual or cached!=actual:
+            mismatches.append(dict(label=label,cached=cached,printed=printed,actual=actual))
+    return dict(status='REVIEW_REQUIRED' if mismatches else 'PASS',scope=scope,
+                total=len(numbers),matched=len(numbers)-len(mismatches),
+                mismatches=mismatches,desktop_word='NOT_RUN',
+                message=('目录与当前渲染结果存在差异或有条目无法定位，请核对。' if mismatches else
+                         '目录和当前 PDF 正文页码一致。换用其他字体或排版软件后可能重新分页。'))
+
+
+def audit_toc(docx,pdf=None,*,out=None):
+    """Check a PaperFit thesis against a PDF or refresh a separate local copy."""
+    from zipfile import ZipFile, ZIP_DEFLATED
+    from .runtime import staging
+    docx=Path(docx).expanduser().resolve(strict=True)
+    check(docx.suffix.lower()=='.docx','请提供带有目录的 Word 排版稿。')
+    check(not (pdf and out),'请单独选择核对已有 PDF 或生成本机重排副本。')
+    pkg=word_desktop.gate(docx)
+    doc=Document(docx)
+    check(align.rows(doc),'未识别出可核对的目录行。')
+    if pdf:
+        pdf=Path(pdf).expanduser().resolve(strict=True)
+        check(pdf.suffix.lower()=='.pdf','请提供排版稿对应的 PDF。')
+        return toc_verification(doc,align.pdf_pages(pdf),'supplied_pdf')
+    if out:
+        out=Path(out).expanduser().absolute()
+        check(out.suffix.lower()=='.docx' and not os.path.lexists(out),'请另存为新的 Word 文件。')
+    with staging(out.parent if out else docx.parent) as root:
+        staged=root/'copy.docx'
+        staged.write_bytes(docx.read_bytes())
+        check(word_desktop.gate(staged)==pkg,'核对期间原文件有变化。')
+        _,pages=align.render(staged,root)
+        before=toc_verification(doc,pages)
+        if not out:
+            return before
+        links=align.recache(doc,page_numbers(doc,pages))
+        check(links==before['total'],'目录与正文标题无法逐条关联，已保留原稿。')
+        # Keep all parts except the main story byte-identical. Re-open that
+        # story and check the manuscript outside field results as well.
+        candidate=root/'verified.docx'
+        with ZipFile(candidate,'w',ZIP_DEFLATED) as archive:
+            for name,data in pkg.items():
+                archive.writestr(name,sx.serial(doc._element) if name=='word/document.xml' else data)
+        final=word_desktop.gate(candidate)
+        check(word_desktop.text_signature(pkg)==word_desktop.text_signature(final),'正文文字发生变化。')
+        crossref_gate.require_complete(candidate)
+        _,pages=align.render(candidate,root)
+        report=toc_verification(Document(candidate),pages)
+        report.update(previous=before,links=links)
+        if report['status']=='PASS':
+            check(docx.read_bytes()==staged.read_bytes(),'核对期间原文件有变化。')
+            os.link(candidate,out)
+            report.update(output=str(out),output_sha256=sx.digest(candidate.read_bytes()))
+        return report
 
 
 def paginate(doc,final,root,values,report,thesis):
@@ -356,13 +425,21 @@ def paginate(doc,final,root,values,report,thesis):
     check(identity(pages),'Cover identity not visible')
     if align.rows(doc):
         numbers=page_numbers(doc,pages)
-        align.cache(doc,numbers)
+        links=align.cache(doc,numbers)
         pdf,pages=render()
+        current=page_numbers(doc,pages)
+        if current!=numbers:
+            # A wrapped TOC can change page parity and the next section.
+            # Allow one measured update, never a guessed page offset.
+            numbers=current
+            align.recache(doc,numbers)
+            pdf,pages=render()
         check(page_numbers(doc,pages)==numbers,'TOC pagination changed')
     check(identity(pages) and all(pages),'Empty page or hidden cover')
     check(front(pages),'Declaration or abstract pagination changed')
     if align.rows(doc):
-        report.update(toc='LIBREOFFICE_CACHE',pages=numbers)
+        report.update(toc='LIBREOFFICE_CACHE',pages=numbers,toc_links=links,
+                      toc_verification=toc_verification(doc,pages))
     if compacted:
         report['cover']['spacing_compacted']=True
     report['cover']['first_page_verified']=True
@@ -370,7 +447,7 @@ def paginate(doc,final,root,values,report,thesis):
     return pdf
 
 
-def build(reference,source,out,review,values,approved=(),preview=None):
+def build(reference,source,out,review,values,approved=(),preview=None,*,allow_preview_fallback=False):
     """New outputs only. Pictures require the explicit list of approved SHA256 digests."""
     from . import section_stories
     reference,source,out=map(Path,(reference,source,out))
@@ -385,7 +462,9 @@ def build(reference,source,out,review,values,approved=(),preview=None):
         ref.write_bytes(reference.read_bytes())
         original=root/'source.docx'
         original.write_bytes(source.read_bytes())
-        imported,bundle=prepare(original,root/'plain.docx')
+        from . import appendix
+        appendix_plan=appendix.plan(ref,review)
+        imported,bundle=prepare(original,root/'plain.docx',appendix_plan)
         values={**imported[1],**values,'title':imported[0]['title']}
         values.setdefault('body_header',values['title'])
         base=root/'base.docx'
@@ -417,29 +496,37 @@ def build(reference,source,out,review,values,approved=(),preview=None):
         elif bundle[2]:
             report['end_matter_warning']='文末章节顺序或内容不明确，已保留原文，请核对目录。'
         from . import chapter_captions
-        report['chapter_captions']=chapter_captions.apply(doc,ref)
+        report['chapter_captions']=chapter_captions.apply(doc,ref,review.get('numbering'))
         from . import equations
-        report['display_equations']=equations.apply(doc,ref)
+        report['display_equations']=equations.apply(doc,ref,review.get('numbering',{}).get('equation'))
         report['stories']=section_stories.apply(ref,doc,report['sections'],values.get('body_header',values['title']),report['written']['rules'])
+        from . import table_flow
+        report['table_flow']=table_flow.apply(doc)
+        report['figure_flow']=table_flow.fit_figures(doc)
         keep_short_groups(doc)
         final=root/'result.docx'
         doc.save(final)
         report.update(status='REVIEW_REQUIRED',visual='NOT_RUN',review_required=True)
         if preview or align.rows(doc):
-            if preview:
-                pdf=paginate(doc,final,root,values,report,imported[0]['thesis'])
+            # Keep the structural copy separate. A renderer issue must not
+            # publish a guessed TOC, partial PDF or unverified layout change.
+            from copy import deepcopy
+            candidate=root/'paginated.docx'
+            provisional=deepcopy(report)
+            try:
+                pdf=paginate(doc,candidate,root,values,provisional,imported[0]['thesis'])
+            except (OSError,ValueError,subprocess.SubprocessError) as exc:
+                if preview and not allow_preview_fallback:
+                    raise
+                preview=None
+                report.update(toc='UPDATE_REQUIRED',pagination_error=str(exc)[:240],
+                              toc_note='已保留可编辑目录。请在 Word 中点击目录，选择“更新目录”并更新整个目录。')
             else:
-                # Render a separate candidate. Never publish unverified page
-                # numbers or compacted cover changes if the second pass fails.
-                candidate=root/'paginated.docx'
-                try:
-                    paginate(doc,candidate,root,values,report,imported[0]['thesis'])
-                except (OSError,ValueError,subprocess.SubprocessError) as exc:
-                    report.update(toc='UPDATE_REQUIRED',pagination_error=str(exc)[:240],
-                                  toc_note='已保留可编辑目录。请在 Word 中点击目录，选择“更新目录”并更新整个目录。')
-                else:
-                    final=candidate
+                report=provisional
+                final=candidate
         report['rich']=verify(final,bundle)
+        appendix.verify(Document(final),appendix_plan)
+        report['appendix']=appendix_plan
         report['story_checks']=section_stories.audit(final,report['stories'])
         report['written_audit']=rule_audit.audit(final,report['written']['rules'])
         report['draft_sha256']=sx.digest(original.read_bytes())

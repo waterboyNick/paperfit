@@ -21,7 +21,12 @@ def destination(src, target, preview):
 
 
 def reminders(report):
-    notes=[]
+    notes=list(report.get('layout_notes',[]))
+    if report.get('appendix',{}).get('message'):
+        notes.append(report['appendix']['message'])
+    toc=report.get('toc_verification',{})
+    if toc.get('status')=='REVIEW_REQUIRED':
+        notes.append(toc['message'])
     cover=report.get('cover',{})
     if cover.get('unfilled'):
         labels={'year':'年份','title_en':'英文题目','company':'校外导师','udc':'UDC 分类号',
@@ -77,27 +82,33 @@ def run(args):
         root=Path(td)
         result=root/'formatted.docx'
         pdf=root/'formatted.pdf' if args.preview and align.office_command() else None
+        available_renderer=bool(pdf)
         if reference:
             fields=auto_fit.cli_json(args.fields) if args.fields else {}
             check(isinstance(fields,dict) and all(isinstance(v,str) for v in fields.values()),'封面字段应为文字。')
             report=rich_fit.build(reference,source,result,auto_fit.cli_json(args.rules),fields,
-                                  args.approved_image,pdf)
+                                  args.approved_image,pdf,allow_preview_fallback=True)
+            if pdf and not pdf.is_file():
+                pdf=None
+                report.setdefault('layout_notes',[]).append('离线预览未通过核对，已保留可编辑稿。')
         else:
-            report=reformat.apply(source,None,result,review=auto_fit.cli_json(args.review))
+            from . import basic_structure
+            review=auto_fit.cli_json(args.review)
+            choice=(review or {}).get('structure','auto')
+            check(choice in ('auto','thesis','preserve'),'请检查基础版结构选项。')
+            if ('preserve' in (review or {}).get('overrides',{}).values() or
+                    (review or {}).get('layout',{}).get('headings')=='preserve'):
+                choice='preserve'
+            report=reformat.apply(source,None,result,review=review,publication=True)
             report.update(layout_source='built-in',word_profile='CN_REPORT')
-            if pdf:
-                from .word_desktop import gate
-                gate(result)
-                pdf,pages=align.render(result,root)
-                check(pages and all(pages),'预览中有空白页，请检查原稿分节和分页。')
-                report.update(page_count=len(pages),visual='OUTPUT_ONLY')
+            pdf=basic_structure.finish(result,root,report,choice,bool(pdf))
         audit=audit_document(result)
         if audit['status']!='PASS':
             return dict(status='BLOCKED',audit=audit,
                         message='排版副本未通过行距或交叉引用检查，已保留初稿。')
         check(all(sx.digest(p.read_bytes())==h for p,h in immutable.items()),'原文件有变化，请核对后重新排版。')
         notes=reminders(report)
-        if args.preview and not pdf:
+        if args.preview and not available_renderer:
             notes.append('已保留 Word 副本。本机缺少可用的离线排版工具，未生成 PDF 预览。')
         report.update(output=str(output),desktop_word='NOT_RUN',audit=audit,notes=notes,
                       output_sha256=sx.digest(result.read_bytes()),
