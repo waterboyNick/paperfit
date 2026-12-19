@@ -79,7 +79,7 @@ def register(dest,prefix,ws,dirs):
 生成、重排与审计不依赖桌面 Word。需要刷新目录时先执行 desktop-check；普通桌面用户确认 Word 空闲后再进行 Word 操作。受限时保留可编辑文件并标明尚未刷新的内容。不要更改系统权限、提权或反复安装。
 """
     (dest/'SKILL.md').write_text(text,encoding='utf8')
-    cfg=dict(schema='paperfit-desktop/1',version=i.version(),mode='desktop',math=False,
+    cfg=dict(schema='paperfit-desktop/1',version=i.version(),mode='desktop',math=False,builtin_reformat=True,
              workspace=str(ws),python=prefix[0],argv=prefix,**{k:str(v) for k,v in dirs.items()},files=m.tree_hashes(dest))
     (dest/'install.json').write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf8')
 
@@ -117,6 +117,10 @@ def verify(prefix,dirs,check_default=False):
         call('build',src,'--out',out,'--builtin')
         require(out.is_file(),'Sample missing')
         call('audit',out)
+        copy=Path(tmp)/'basic.docx'
+        basic=call('reformat',out,'--builtin','--out',copy)
+        require(copy.is_file() and basic.get('word_profile')=='CN_REPORT' and
+                basic.get('nonformat_xml_equal') is True,'Built-in reformat check failed')
         if check_default and listing.get('default'):
             other=Path(tmp)/'default.docx'
             require(call('build',src,'--out',other)['template']==listing['default'],'Default changed')
@@ -125,8 +129,14 @@ def verify(prefix,dirs,check_default=False):
 
 
 def migration(ws,dest,state,dirs,runtimes,wheels,before):
-    cfg=m.receipt(dest,ws,state,dirs)
-    require(cfg['version']=='0.1.0.dev17' and not cfg['math'],'Only managed text dev17 can migrate here')
+    cfg=json.loads((dest/'install.json').read_text(encoding='utf8'))
+    if cfg.get('schema')=='paperfit-desktop/1':
+        existing(dest,ws,runtimes)
+        require(cfg['version']=='0.1.0.dev18' and cfg.get('math') is False and
+                cfg.get('mode')=='desktop','Unsupported desktop installation')
+    else:
+        cfg=m.receipt(dest,ws,state,dirs)
+        require(cfg['version']=='0.1.0.dev17' and not cfg['math'],'Only managed text dev17 can migrate here')
     previous=m.tree_hashes(dest)
     names=sorted(x.stem for x in (dirs['home']/'templates').glob('*.json'))
     settings=dirs['home']/'settings.json'
@@ -184,11 +194,14 @@ def setup(workspace,wheels=None,upgrade=False):
             require(dest.is_dir() and dest.resolve()==dest,'Existing Skill protected')
             require((dest/'install.json').is_file(),'Unmanaged Skill protected')
             info=json.loads((dest/'install.json').read_text(encoding='utf8'))
-            if upgrade and info.get('schema')==i.SCHEMA:
+            if upgrade and (info.get('schema')==i.SCHEMA or
+                            (info.get('schema')=='paperfit-desktop/1' and not info.get('builtin_reformat'))):
                 prefix,listing,transaction=migration(ws,dest,state,dirs,runtimes,wheels,before)
                 action='UPGRADED'
             else:
                 prefix=existing(dest,ws,runtimes)
+                require(info.get('builtin_reformat') is True,
+                        '当前项目仍为旧版，请让助手升级 PaperFit。')
                 listing=verify(prefix,dirs)
                 action='REUSED'
         else:
