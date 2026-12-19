@@ -295,13 +295,15 @@ rows 完整替换本轮范围内的文字候选，包括 body 与 heading1 至 h
 
     paperfit requirements reference.docx --packet hybrid --assembly --previous reviewed.json
     paperfit requirements reference.docx --rules structured.json
-    paperfit auto-fit reference.docx draft.docx --rules structured.json --out output.docx --preview
+    paperfit format draft.docx --reference reference.docx --rules structured.json --out output.docx --preview
     paperfit audit-rules reference.docx output.docx --rules structured.json
 
 维护者在已配置的 dsh 环境可以用下列命令生成结构复核文件。
 
     python scripts/harness_extract.py reference.docx --assembly --previous reviewed.json --out structured.json
 
-结构复核文件在原 JSON 上增加 structure 对象，键为任务指定的角色，值为实际样本段落编号，如 {"name":"d5","advisor":"d7","abstract":"d23"}。仅允许主文档编号。按封面原有顺序填写字段。若原文缺少可用样本则省略。提取要求与生成整稿相互独立。加入 structure 后采用字段重建，按角色读取分节几何和可识别的文字样式，封面字段取自初稿或用户提供的值。封面使用居中排版，不复制原表格布局、内封、图形和签名。声明只使用稿件原文。未识别的版式会回退到默认值，见报告中的 fallback_roles 和 default_policy。页码默认前置页大写罗马数字、正文阿拉伯数字。需要高保真封面时继续用已有的严格封面路径，不要把图形授权混入字段重建。
+结构复核文件在原 JSON 上增加 structure 对象，键为任务指定的角色，值为实际样本段落编号，如 {"name":"d5","advisor":"d7","abstract":"d23"}。仅允许主文档编号。按封面原有顺序填写字段。若原文缺少可用样本则省略。提取要求与生成整稿相互独立。加入 structure 后采用字段重建，按角色读取分节几何和可识别的文字样式，封面字段取自初稿或用户提供的值。带学校模板的 format 优先按定位重建可识别的封面段落和表格。定位不足时采用通用封面并提示。内封、签名和模板里的示例个人资料不能自动移植。声明只使用稿件原文。未识别的版式会回退到默认值，见报告中的 fallback_roles 和 default_policy。页码默认前置页大写罗马数字、正文阿拉伯数字。格式要求、模板内的示例文字与正文内容分开处理。
 
-仅重排原稿中可识别的正文和标题样本可追加 --preserve，保持原稿结构，不能与预览或图形复用同用。XML 校验不能替代 Word 排版验收。
+如果用户允许复用学校标志，运行 `auto-inspect reference.docx --rules structured.json --graphics-dir 新目录`，逐一查看图片。只把核对过并获准本地复用的图形哈希作为 `--approved-image` 交给 format。校徽之外的示例、签名、个人照片和无关图形不要复用。旧的 auto-fit 字段重建路径不接收图形授权，除非显式使用 --rich。
+
+新入口会核对原稿、引用、附录、致谢和页码。默认用可用的离线渲染器分页两次。没有可用的渲染器时保留可编辑副本与目录域，按返回的 notes 提醒用户。--preview 另存离线 PDF。只对能查到证据的格式规则报告覆盖情况，NO_RULES 只表示没有可计分的规则。封面缺项及摘要、参考文献的篇幅提醒与排版结果分开报告。保守重排可使用 `auto-fit reference.docx draft.docx --preserve --out candidate.docx`，不能与预览或图形复用同用。

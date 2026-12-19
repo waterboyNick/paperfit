@@ -14,20 +14,35 @@ q = sx.q
 ALIASES = {
     'grade_major':'年级与专业 年级专业','name_id':'姓名与学号 姓名学号',
     'station':'站点名称 教学点', 'period':'起止日期 起止时间',
+    'level':'层次 学历层次 培养层次', 'study_mode':'教学形式 学习形式',
+    'subdiscipline':'二级学科','exam_id':'准考证号 考生编号',
+    'defense_chair':'答辩委员会主席','defense_grade':'答辩成绩',
     'title_en':'Title 外文题目 英文题目 英文标题 课题名称（英文）',
     'title':'题目 论文题目 中文题目 中文标题 课题名称 论文（设计）题目 毕业论文题目',
     'name':'姓名 作者 学生 学生姓名 论文作者 作者姓名',
     'id':'学号 学生学号', 'college':'学院 培养单位 所在学院 院系 学院（系） 所属学院',
     'major':'专业 专业名称 学科专业 本科专业', 'department':'系别 系',
     'class':'班级', 'grade':'年级', 'major_class':'专业班级',
-    'advisor':'指导教师 指导老师 导师 指导教师1', 'advisor2':'指导教师2 合作指导教师', 'degree':'申请学位类别 学位类别',
-    'rank':'职称','direction':'研究方向','code':'编号','classification':'分类号 中图分类号',
-    'security':'密级','company':'企业导师','reviewer':'评阅教师',
+    'advisor':'指导教师 指导老师 导师 指导教师1', 'advisor2':'指导教师2 合作指导教师', 'degree':'申请学位类别 学位类别 申请学位',
+    'rank':'职称','direction':'研究方向','code':'编号','classification':'分类号 中图分类号','udc':'UDC UDC分类号',
+    'security':'密级','company':'企业导师 校外导师 校外指导教师','reviewer':'评阅教师',
     'date':'日期 完成日期 完成时间 提交日期 论文完成时间',
 }
 KEYS = {k:v for v,names in ALIASES.items() for k in names.split()}
 LABEL = re.compile('('+'|'.join(map(re.escape,sorted(KEYS,key=len,reverse=True)))+r')[:：]')
+# Templates may show an example immediately after a field, without a colon.
+# Extract only the label and always obtain the value from manuscript metadata.
+EXAMPLE_FIELDS = {
+    'exam_id': re.compile(r'[A-Za-z0-9_-]{5,32}'),
+    'defense_chair': re.compile(r'[一-鿿xX×〇_·]{2,16}'),
+    'degree': re.compile(r'[一-鿿xX×〇_]{0,18}(?:学士|硕士|博士)(?:学位)?'),
+}
 KIND = re.compile(r'^(?:[0-9Xx]{4}届)?(?:[\u4e00-\u9fff]{2,14}大学)?(?:本科生?|届)?毕业(?:设计|论文)(?:[（(](?:论文|设计)[）)])?(?:报告)?$')
+# Keep an education or institution prefix separate from the degree phrase.
+# These are generic document designations, never arbitrary thesis titles.
+DESIGNATION = re.compile(r'(?P<prefix>高等学历继续教育|继续教育学院|高等教育自学考试)?'
+                         r'(?P<degree>本科生?|学士|硕士研究生|博士研究生|博士|硕士)?'
+                         r'(?P<work>学位论文|毕业设计报告书|毕业论文|毕业设计说明书)')
 # Only passive formatting. Do not serialize source runs, drawings, fields, markup or links.
 ALLOWED = set(('tblPr tblW jc tblInd tblBorders tblCellMar tblLayout tblGrid gridCol trPr trHeight '
                'tcPr tcW tcBorders tcMar vAlign gridSpan vMerge top bottom left right insideH insideV '
@@ -129,7 +144,7 @@ def field_value(k,values,report):
 def rewrite(t,values,report):
     if not t:
         return ''
-    if re.fullmatch(r'(?:高等学历继续教育|继续教育学院|高等教育自学考试)?(?:本科生?|学士|硕士研究生|博士研究生|博士|硕士)?(?:学位论文|毕业设计报告书|毕业论文|毕业设计说明书)',t):
+    if DESIGNATION.fullmatch(t):
         return t
     if t.startswith('届') and KIND.fullmatch(t):
         return field_value('year',values,report)+t
@@ -143,6 +158,10 @@ def rewrite(t,values,report):
         return '完成日期：'+field_value('date',values,report)
     if t in KEYS:
         return t+'：'+field_value(KEYS[t],values,report)
+    for key,pattern in EXAMPLE_FIELDS.items():
+        for label in ALIASES[key].split():
+            if t.startswith(label) and pattern.fullmatch(t[len(label):]):
+                return label+'：'+field_value(key,values,report)
     if re.match('^[0-9Xx]{4}届',t) and KIND.fullmatch(t):
         return field_value('year',values,report)+t[4:]
     if KIND.fullmatch(t):
@@ -227,6 +246,62 @@ def spacer(cell):
                 not cell.xpath('.//w:t[normalize-space()]|.//w:tbl|.//w:drawing'))
 
 
+def _balance_designation(doc,node,report):
+    """Prevent breaks inside a degree phrase when a cover heading exceeds its line."""
+    para = Paragraph(node,doc._body)
+    designation = DESIGNATION.fullmatch(para.text)
+    if not designation or not designation['prefix'] or len(para.runs)!=1:
+        return
+    section = doc.sections[0]
+    if any(k is None for k in (section.page_width,section.left_margin,section.right_margin)):
+        return
+    area = (section.page_width-section.left_margin-section.right_margin-(section.gutter or 0))/12700
+    fmt = para.paragraph_format
+    area -= sum(max(0,x or 0) for x in (fmt.left_indent,fmt.right_indent,fmt.first_line_indent))/12700
+    run = para.runs[0]
+    space = run._r.xpath('./w:rPr/w:spacing/@w:val')
+    extra = int(space[0])/20 if space and re.fullmatch(r'-?\d+',space[0]) else 0
+    advance = run.font.size.pt+extra
+    first,second = designation['prefix'],para.text[designation.end('prefix'):]
+    if max(len(first),len(second))*advance <= area < len(para.text)*advance:
+        run.text = first+'\n'+second
+        report['balanced_heading'] = True
+
+
+def _fit_label(tc,para,label,report):
+    """Reclaim horizontal cell padding for short labels without resizing the grid."""
+    widths = tc.xpath('./w:tcPr/w:tcW[@w:type="dxa"]/@w:w')
+    if not widths or not widths[0].isdigit() or not int(widths[0]):
+        return
+    width = int(widths[0])
+    run = para.runs[0]
+    needed = round(run.font.size.pt*20*len(para.text))
+    if width-needed>=250:
+        return
+    # Respect inherited borders and vertical alignment. Only horizontal insets change.
+    normal_margin = max(0,min(108,(width-needed-32)//2))
+    if width<needed+32:
+        report.setdefault('narrow_label_review',[]).append(label)
+        return
+    tcpr = tc.find(q('tcPr'))
+    margins = tcpr.find(q('tcMar'))
+    if margins is None:
+        margins = OxmlElement('w:tcMar')
+        tcpr.insert_element_before(margins,'w:vAlign')
+    for edge in ('left','right'):
+        element = margins.find(q(edge))
+        if element is None:
+            element = OxmlElement('w:'+edge)
+            index = len(margins)
+            if edge=='left':
+                index = next((i for i,e in enumerate(margins) if e.tag in (q('bottom'),q('right'))),index)
+            margins.insert(index,element)
+        old = element.get(q('w'),'108')
+        element.set(q('type'),'dxa')
+        element.set(q('w'),str(min(normal_margin,int(old) if old.isdigit() else 108)))
+    report.setdefault('adjusted_label_padding',[]).append(label)
+
+
 def table(doc,src,values,report):
     dest = OxmlElement('w:tbl')
     for elem in src:
@@ -266,7 +341,10 @@ def table(doc,src,values,report):
                     value = t
                 else:
                     value = rewrite(t,values,report)
-                tc.append(make_p(doc,node,value,'heading' if KIND.fullmatch(t) else 'cell'))
+                paragraph = make_p(doc,node,value,'heading' if KIND.fullmatch(t) else 'cell')
+                tc.append(paragraph)
+                if label in KEYS and value==t:
+                    _fit_label(tc,Paragraph(paragraph,doc._body),label,report)
             if len(tc)==0 or tc[-1].tag!=q('p'):
                 tc.append(OxmlElement('w:p'))
     return dest
@@ -336,7 +414,10 @@ def insert(doc,group,assets,values,approved):
                 continue
             kind = ('heading' if KIND.fullmatch(t) else 'title' if v==values.get('title')
                     else 'institution' if v==values.get('institution') else 'field')
-            cut.addprevious(make_p(doc,block,v,kind))
+            paragraph = make_p(doc,block,v,kind)
+            if t==v:
+                _balance_designation(doc,paragraph,report)
+            cut.addprevious(paragraph)
     report['pending_graphics'] = sorted({h for _,h,_ in assets}-set(approved))
     report['filled'] = sorted(set(report['filled']))
     report['unfilled'] = sorted(set(report['unfilled']))

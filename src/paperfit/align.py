@@ -3,6 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -214,17 +215,60 @@ def numbering(doc, scheme):
     return spec
 
 
+def office_command():
+    """Discover an installed local renderer without changing the user's PATH."""
+    for name in ('soffice','libreoffice'):
+        path=shutil.which(name)
+        if path:
+            return path
+    if os.name=='nt':
+        for env in ('ProgramW6432','ProgramFiles','ProgramFiles(x86)'):
+            base=os.environ.get(env)
+            if base and Path(base).is_absolute():
+                folder=Path(base)/'LibreOffice'/'program'
+                for name in ('soffice.com','soffice.exe'):
+                    if (folder/name).is_file():
+                        return str(folder/name)
+    if os.sys.platform=='darwin':
+        path=Path('/Applications/LibreOffice.app/Contents/MacOS/soffice')
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def pdf_pages(pdf):
+    binary=shutil.which('pdftotext')
+    if binary:
+        raw=subprocess.run([binary,'-enc','UTF-8','-layout',str(pdf),'-'],check=True,
+                           capture_output=True,timeout=90).stdout.decode()
+        pages=raw.split('\f')
+        if not pages[-1].strip():
+            pages.pop()
+    else:
+        try:
+            from pypdf import PdfReader
+            from pypdf.errors import PyPdfError
+        except ImportError as exc:
+            raise ValueError('PDF text reader unavailable') from exc
+        try:
+            with Path(pdf).open('rb') as inp:
+                pages=[p.extract_text(extraction_mode='layout') for p in PdfReader(inp).pages]
+        except PyPdfError as exc:
+            raise ValueError('Cannot read rendered PDF') from exc
+    check(pages,'No pages in rendered PDF')
+    return [[key(line) for line in p.splitlines() if key(line)] for p in pages]
+
+
 def render(path, root):
-    folder = Path(tempfile.mkdtemp(dir=root))
-    def command(args):
-        return subprocess.run(args,check=True,capture_output=True,timeout=90).stdout
-    command(['soffice','-env:UserInstallation='+(folder/'profile').as_uri(),
-             '--headless','--convert-to','pdf','--outdir',str(folder),str(path.resolve())])
-    pdf = folder/(path.stem+'.pdf')
-    pages = command(['pdftotext','-enc','UTF-8','-layout',str(pdf),'-']).decode().split('\f')
-    if not pages[-1].strip():
-        pages.pop()
-    return pdf,[[key(line) for line in p.splitlines() if key(line)] for p in pages]
+    office=office_command()
+    if not office:
+        raise FileNotFoundError('LibreOffice unavailable')
+    folder = Path(tempfile.mkdtemp(dir=root)).resolve()
+    subprocess.run([office,'-env:UserInstallation='+(folder/'profile').as_uri(),
+                    '--headless','--convert-to','pdf','--outdir',str(folder),str(path.resolve())],
+                   check=True,capture_output=True,timeout=90)
+    pdf=folder/(path.stem+'.pdf')
+    return pdf,pdf_pages(pdf)
 
 
 def locate(pages, label):

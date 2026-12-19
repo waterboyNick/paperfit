@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -47,7 +48,6 @@ class Onboarding(unittest.TestCase):
             agent.setup(self.app)
 
     def seed_desktop(self):
-        import json
         def create(runtime,ws,wheels):
             py=runtime/('Scripts/python.exe' if agent.os.name=='nt' else 'bin/python')
             py.parent.mkdir()
@@ -72,7 +72,11 @@ class Onboarding(unittest.TestCase):
         with patch.object(agent,'create',side_effect=create),patch.object(agent,'verify',return_value=listing),patch.object(agent,'run'):
             result=agent.setup(self.ws,upgrade=True)
             self.assertEqual(result['action'],'UPGRADED')
-            self.assertIn('reformat OLD.docx --builtin',(self.dest/'SKILL.md').read_text(encoding='utf8'))
+            instructions=(self.dest/'SKILL.md').read_text(encoding='utf8')
+            self.assertIn('format 稿件.docx',instructions)
+            self.assertIn('format 稿件.docx --reference 模板.docx --rules 复核.json',instructions)
+            self.assertEqual(result['desktop_word'],'NOT_RUN')
+            self.assertEqual(result['desktop_check'],'NOT_RUN')
             self.assertEqual((self.ws/'.paperfit'/result['transaction']/'previous/install.json').read_bytes(),before)
             self.assertEqual(agent.setup(self.ws,upgrade=True)['action'],'REUSED')
 
@@ -83,3 +87,78 @@ class Onboarding(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'failed'):
                 agent.setup(self.ws,upgrade=True)
         self.assertEqual(receipt.read_bytes(),original)
+
+    def test_previous_builtin_installs_upgrade_once_for_this_source(self):
+        create,listing,receipt=self.seed_desktop()
+        old=json.loads(receipt.read_text(encoding='utf8'))
+        old['builtin_reformat']=True
+        del old['source_id']
+        receipt.write_text(json.dumps(old),encoding='utf8')
+        with patch.object(agent,'create',side_effect=create) as created,patch.object(agent,'verify',return_value=listing),patch.object(agent,'run'):
+            with self.assertRaisesRegex(ValueError,'升级'):
+                agent.setup(self.ws)
+            self.assertEqual(created.call_count,0)
+            self.assertEqual(agent.setup(self.ws,upgrade=True)['action'],'UPGRADED')
+            self.assertEqual(agent.setup(self.ws,upgrade=True)['action'],'REUSED')
+            self.assertEqual(created.call_count,1)
+            with patch.object(agent,'source_id',return_value='a'*64):
+                self.assertEqual(agent.setup(self.ws,upgrade=True)['action'],'UPGRADED')
+                self.assertEqual(agent.setup(self.ws,upgrade=True)['action'],'REUSED')
+            self.assertEqual(created.call_count,2)
+
+    def test_corrupt_trial_discards_copy_without_touching_original(self):
+        create,listing,receipt=self.seed_desktop()
+        old=receipt.read_bytes()
+        home=self.ws/'.paperfit/home'
+        (home/'settings.json').write_bytes(b'{}')
+        def corrupt(prefix,dirs,check_default=False):
+            self.assertTrue(check_default)
+            self.assertNotEqual(home,dirs['home'])
+            (dirs['home']/'settings.json').write_bytes(b'changed')
+            return listing
+        with patch.object(agent,'create',side_effect=create),patch.object(agent,'verify',side_effect=corrupt):
+            with self.assertRaisesRegex(ValueError,'changed'):
+                agent.setup(self.ws,upgrade=True)
+        self.assertEqual((home/'settings.json').read_bytes(),b'{}')
+        self.assertEqual(receipt.read_bytes(),old)
+
+    def test_failed_post_switch_check_rolls_back_registration(self):
+        create,listing,_=self.seed_desktop()
+        old=agent.m.tree_hashes(self.dest)
+        original=agent.existing
+        def validate(dest,ws,runtimes):
+            if dest==self.dest and agent.m.tree_hashes(dest)!=old:
+                raise ValueError('invalid candidate')
+            return original(dest,ws,runtimes)
+        with patch.object(agent,'create',side_effect=create),patch.object(agent,'verify',return_value=listing),patch.object(agent,'existing',side_effect=validate):
+            with self.assertRaisesRegex(ValueError,'invalid candidate'):
+                agent.setup(self.ws,upgrade=True)
+        self.assertEqual(agent.m.tree_hashes(self.dest),old)
+
+    def test_actual_default_build_accepts_report_and_thesis_profiles(self):
+        from paperfit import cli,templates,thesis_plan
+        from test_thesis_plan import PlannedThesis
+        from test_thesis_structure import StructureV2
+        from test_cover_and_word import CoverRegression
+        for fixture in (PlannedThesis,StructureV2,CoverRegression):
+            with self.subTest(fixture=fixture.__name__):
+                case=fixture()
+                self.addCleanup(case.doCleanups)
+                case.setUp()
+                thesis_plan.learn(case.ref,'base','planned',case.review,case.home)
+                with tempfile.TemporaryDirectory() as td:
+                    for name in ('base','planned'):
+                        templates.set_default(name,case.home)
+                        before=agent.m.tree_hashes(case.home)
+                        src=Path(td)/(name+'.json')
+                        src.write_text(json.dumps(dict(title='测试稿件',blocks=[
+                            dict(type='heading',level=1,text='研究背景'),
+                            dict(type='paragraph',content='测试正文。')])),encoding='utf8')
+                        agent.default_sample(src,case.home,name)
+                        out=src.with_suffix('.docx')
+                        result=cli.build_document(src,out,root=case.home)
+                        self.assertEqual(result['template'],name)
+                        self.assertEqual(cli.audit_document(out)['status'],'PASS')
+                        if name=='planned':
+                            self.assertEqual(result['thesis']['plan_audit']['status'],'PASS')
+                        self.assertEqual(before,agent.m.tree_hashes(case.home))
