@@ -388,7 +388,7 @@ def front_pages(pages, declarations, offsets=None, inner=False):
                for i,d in zip(offsets,declarations,strict=True))
 
 
-def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None,review=None):
+def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None,review=None,figure_files=None):
     from . import auto_cover as cover, cli
     check(out.suffix.lower()=='.docx' and not out.exists(),'New DOCX output required')
     if sheet:
@@ -414,6 +414,9 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None,
         if imported:
             from . import draft
             data,_,equations,expected,stats = imported
+            for name,blob in (figure_files or {}).items():
+                check(re.fullmatch(r'PFFigure[a-f0-9]{32}\.(png|jpg)',name),'Invalid staged figure name')
+                (root/name).write_bytes(blob)
             spec = root/'draft.json'
             spec.write_text(json.dumps(data),encoding='utf-8')
         manuscript = cli.read_json(spec)
@@ -496,12 +499,17 @@ def fit(path,spec,out,values,approved=(),preview=False,sheet=None,imported=None,
         return report
 
 
-def inspect(path,graphics_dir=None):
+def inspect(path,graphics_dir=None,review=None):
     from . import auto_cover as cover
-    view = align.passive_reference(path)
-    group,sec = cover.region(view)
-    item,report = infer(path,sec)
-    report['front_matter']['inner_cover_supported'] = bool(transfer.inner_region(view,group))
+    if review is not None:
+        from . import hybrid_plan, rich_fit
+        item,report=hybrid_plan.infer(path,review)
+        group=rich_fit.cover_blocks(path,review['structure'])
+    else:
+        view = align.passive_reference(path)
+        group,sec = cover.region(view)
+        item,report = infer(path,sec)
+        report['front_matter']['inner_cover_supported'] = bool(transfer.inner_region(view,group))
     images = []
     if graphics_dir:
         graphics_dir.mkdir(exist_ok=False)
@@ -551,7 +559,15 @@ def run(args):
         result['review_required']=True
         return result
     if args.cmd=='auto-inspect':
-        return inspect(args.reference,args.graphics_dir)
+        return inspect(args.reference,args.graphics_dir,cli_json(getattr(args,'rules',None)))
+    if getattr(args,'rich',False):
+        from . import rich_fit
+        check(not args.preserve and not args.sheet and args.rules and args.source.suffix.lower()=='.docx',
+              'Rich reconstruction requires a DOCX and --rules. Use --preview for the adjacent PDF.')
+        values=cli_json(args.fields) if args.fields else {}
+        check(isinstance(values,dict) and all(isinstance(v,str) for v in values.values()),'Expected text fields')
+        return rich_fit.build(args.reference,args.source,args.out,cli_json(args.rules),values,
+                              args.approved_image,args.out.with_suffix('.pdf') if args.preview else None)
     if getattr(args,'preserve',False):
         return transfer.preserve(args)
     imported = None

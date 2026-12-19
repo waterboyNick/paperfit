@@ -129,6 +129,8 @@ def field_value(k,values,report):
 def rewrite(t,values,report):
     if not t:
         return ''
+    if re.fullmatch(r'(?:高等学历继续教育|继续教育学院|高等教育自学考试)?(?:本科生?|学士|硕士研究生|博士研究生|博士|硕士)?(?:学位论文|毕业设计报告书|毕业论文|毕业设计说明书)',t):
+        return t
     if t.startswith('届') and KIND.fullmatch(t):
         return field_value('year',values,report)+t
     if re.fullmatch('涉密论文☐公开论文☐',t):
@@ -217,6 +219,14 @@ def make_p(doc,src,value,kind):
     return p._p
 
 
+def spacer(cell):
+    if cell.tag!=q('tc') or cell.getnext() is None or cell.getnext().tag!=q('tc'):
+        return False
+    widths=cell.xpath('./w:tcPr/w:tcW[@w:type="dxa"]/@w:w')
+    return bool(widths and widths[0].isdigit() and 0<int(widths[0])<480 and
+                not cell.xpath('.//w:t[normalize-space()]|.//w:tbl|.//w:drawing'))
+
+
 def table(doc,src,values,report):
     dest = OxmlElement('w:tbl')
     for elem in src:
@@ -244,7 +254,9 @@ def table(doc,src,values,report):
                     continue
                 t = text(node)
                 label = t.rstrip('：:')
-                if pending:
+                if pending and spacer(cell):
+                    value = ''
+                elif pending:
                     value = field_value(pending,values,report)
                     pending = None
                 elif (label in KEYS and cell.getnext() is not None and

@@ -65,7 +65,9 @@ PaperFit now exposes real workspace/output/template-directory probes, scoped wor
 A standalone extraction still needs at least one supported written rule. When
 there are none, run the hybrid assembly pass without --previous. This pass
 can return an empty rows array only with valid, distinct paragraph locations
-for a front matter sample and a body or heading sample. PaperFit records
+for front matter and a body or heading sample. A cover-only template may instead
+locate four distinct title, author, advisor and declaration paragraphs. In that
+case review the default body formatting separately. PaperFit records
 NO_WRITTEN_RULES_REVIEW_REQUIRED. Inspect the learned styles and fallback
 roles before use. An empty audit has no measured accuracy.
 
@@ -76,3 +78,36 @@ as the representative body layout. A reconstructed landscape cover can borrow
 portrait dimensions from the declaration section or, if shared, the body.
 Check geometry_substitutions before accepting this approximation. This mode
 does not reproduce cover artwork or verify desktop pagination.
+
+## Rich reconstruction
+
+Use an installed checkout of this branch and a bilingual DOCX in the supported
+draft order. Supply template evidence to the configured provider only with
+permission. The following optional command calls the local dsh CLI, then
+reconstructs the manuscript locally. The review and audit are separate JSON
+files alongside the output. Omit --preview without LibreOffice and pdftotext.
+
+    python scripts/harness_rich.py reference.docx draft.docx --out new.docx --preview
+
+To inspect candidate graphics before a local build or use an existing review,
+run these commands. Only pass --approved-image for a verified local digest.
+The engine accepts repeated approvals and defaults to zero graphic imports.
+
+    paperfit auto-inspect reference.docx --rules review.json --graphics-dir thumbnails
+    paperfit auto-fit reference.docx draft.docx --rich --rules review.json --fields fields.json --out new.docx --preview
+
+The optional fields file maps cover keys to strings. Check cover.unfilled,
+missing_anchors, omitted_blocks, pending_graphics, geometry_substitutions,
+body_sample_missing, stories and written_audit. Any default_page is a fallback.
+The output is always a candidate for review. Standalone PNG and JPEG pictures,
+sequential Chinese figure captions, plain footnotes, standalone native math,
+simple tables and plain appendix and acknowledgment paragraphs after references
+are supported. Use preservation mode for complex pre-existing fields, OLE or
+merged manuscript tables. Do not use the reconstructed copy as an archive.
+
+The reader follows inherited first, even and default stories. It reconstructs
+a single paragraph per active variant using a local title, a PAGE field or a
+blank. It never imports arbitrary header text, header drawings or field code.
+It substitutes typed cover values and redraws approved raster artwork locally.
+Floating text boxes become paragraphs. Layout, exact chapter-dependent headers,
+unrecognized form labels and desktop pagination still need review.
