@@ -1,14 +1,18 @@
 # PaperFit
 
-把学校的 Word 模板和论文初稿交给 AI，拿回一份能继续编辑的 Word。原稿保留。
+只发初稿，说一句“帮我排版”，就能拿到按内置中文格式排好的 Word 副本。原稿保留。有学校模板或具体要求时，按你的要求排版。
 
 ## 在 DeepSeek Harness 里安装
 
 在存放论文的项目里，新开对话，发送这一句。
 
-> 请从 https://github.com/waterboyNick/paperfit/tree/dev/format-core 安装 PaperFit 到当前项目，按仓库的 START.md 自动配好并验证。
+> 请从 https://github.com/waterboyNick/paperfit/tree/dev/builtin-first 给当前项目安装 PaperFit，已装旧版就升级，按仓库的 START.md 自动配好并验证。
 
-装好后，上传两个文件，告诉它：
+装好后，上传初稿即可。
+
+> 帮我排版。
+
+学校有格式要求时，可以把模板和初稿一起上传。
 
 > 参考《学校模板.docx》给《论文初稿.docx》排版，保留原稿，另存一份 Word。告诉我哪些格式还需要核对。
 

@@ -20,12 +20,13 @@ description: 在具备本地终端和文件访问能力的 Agent 中生成可编
 
 ## 用户任务
 
+- 用户只交初稿说“帮我排版”就直接使用内置中文基础版 CN_REPORT，无需学校模板、附加设置或启动 Word。已有 DOCX 用 `reformat OLD.docx --builtin --out NEW.docx`，新文稿用 `build SOURCE.json --builtin --out NEW.docx`。保留原件，自动检查并交付新副本。标题或题注不明确时先用 inspect 结合原文判断，通过 --review 传入角色，保留无法判定的段落。用户提供模板、指定要求或明确要求沿用已保存的个人默认模板时，优先按该要求执行；指定模板失败不得静默改用基础版。用户没有要求时，不询问是否需要模板，也不默认复用上一次学校的样式。
 - 收到参考 Word 时，优先运行 `paperfit template diagnose "参考.docx"`。读取 full_thesis、sections、body_candidates 与 recommended_next_step；PASS 仅指诊断执行完毕。完整建议映射通过时进入原有三节审阅；其他结构根据真实内容与用户意图选择代表节，必要时用 `paperfit template body-inspect "参考.docx" --section N` 检查普通段落，核对 role_samples 与原件哈希，确认后设置 APPROVED，再用 `paperfit template learn "参考.docx" --name NAME --review REVIEW.json`。手工角色映射只批准确实核对的样本，不能伪造用户确认；若仅能学习正文，必须说明封面与页码未迁移。诊断不保存模板；review 中的文字预览仅留本地。详见 docs/TEMPLATE_DIAGNOSIS.md。
 - 对不同分节中存在有效样本的真实参考稿，优先用 `paperfit template roles-inspect "参考.docx"` 保存本地检查 JSON；实际核对 geometry_section、role_samples 和 rules（只选真实普通文字 run，书面规则必须有依据，冲突请确认），再 `paperfit template roles-learn "参考.docx" --name NAME --review REVIEW.json`。见 docs/TEMPLATE_DIAGNOSIS.md。build 报告的 role_provenance 与 unconfirmed_roles_used 区分有限样本/规则及兜底。支持普通正文四级标题，目录仍1–3级；不复制参考编号或完整多节前置页，不自动批准歧义。
 - 学习模板：`paperfit template learn "参考.docx" --name "毕业论文"`；向用户展示观察到的角色和未确认规则。用户要求长期使用时，执行 `paperfit template default "毕业论文"`。
 - 多节参考 Word：先运行 `paperfit template inspect "参考.docx"`，依据实际分节及用户意图选择单栏代表节，再 `paperfit template learn "参考.docx" --section 2 --name "毕业论文正文"`。序号为示例；不要盲选第二节或声称整本毕业论文版式已学习。
 - 模板查询：`paperfit template list`；选择已存在的模板，必要时用 show 检查。
-- 生成文稿：依据原文构造结构化 JSON（见 docs/INPUT.md），不更改内容，不编造文献或公式。用 `paperfit build "稿件.json" --out "稿件.docx" --template "毕业论文"`。未选模板时遵循本地默认值，明确选择内置格式时用 --builtin。
+- 生成文稿：依据原文构造结构化 JSON（见 docs/INPUT.md），不更改内容，不编造文献或公式。用 `paperfit build "稿件.json" --out "稿件.docx" --template "毕业论文"`。未指定要求时用 --builtin。
 - 格式切换：使用同一结构化稿件，选择另一保存模板，输出新 Word 文件。
 - 已有 Word 重排：使用 `paperfit inspect "原件.docx"` 检查段落角色与分节。根据实际情况选择模板，运行 `paperfit reformat "原件.docx" --template "毕业论文正文" --out "排版稿.docx"`。多节原件可指定 `--section`；仅在单节单栏且用户需要页面设置时考虑 `--page-layout`。不能直接重写原件或把整篇 Word 转为 Markdown 后再生成。遇到歧义，使用 docs/REFORMAT.md 中的哈希绑定角色映射，确认后再处理。
 - 公式：征得用户同意安装 `.[math]` 后执行 `paperfit doctor --math`，完整能力通过后运行四公式 `paperfit self-test --math`。若仅分式通过而矩阵不支持，明确报告部分能力，禁止宣称完整 MathType 支持；仅当实际任务所需表达式由当前官方后端正常生成并验证时才处理该有限任务。按实际文稿所需结构检查渲染后端及预览，再将 LaTeX 输入数组交给 `paperfit math "公式.json" --out "公式.docx"` 或使用 build。按照上述 Windows Harness 规则验收；未通过的预览不得正式交付。

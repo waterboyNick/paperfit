@@ -186,4 +186,57 @@ class ExistingWord(unittest.TestCase):
         self.assertEqual(crossref_gate.audit(a),crossref_gate.audit(b))
         released_math.validate_docx(b,2)
 
+
+
+class BuiltinReport(unittest.TestCase):
+    def test_basic_docx_needs_no_template(self):
+        from unittest.mock import patch
+        from paperfit.report_layout import CN_REPORT_LAYOUT
+        with tempfile.TemporaryDirectory() as td, patch.dict('os.environ',{'PAPERFIT_HOME':td}):
+            root=Path(td)
+            src=root/'draft.docx'
+            d=Document()
+            d.add_heading('测试报告',0)
+            d.add_heading('研究问题',1)
+            d.add_paragraph('一段含有 English 的中文正文。')
+            d.save(src)
+            original=src.read_bytes()
+            out=root/'new.docx'
+            with patch.object(cli,'emit') as emit:
+                self.assertEqual(cli.main(['reformat',str(src),'--out',str(out)]),0)
+            self.assertEqual(emit.call_args.args[0]['word_profile'],'CN_REPORT')
+            self.assertEqual(src.read_bytes(),original)
+            result=Document(out)
+            p=CN_REPORT_LAYOUT['settings']
+            self.assertEqual(result.paragraphs[0].runs[0].font.size.pt,p['title'])
+            self.assertEqual(result.paragraphs[1].runs[0].font.size.pt,p['heading_sizes'][0])
+            body=result.paragraphs[2]
+            self.assertEqual(body.runs[0].font.size.pt,p['size'])
+            self.assertEqual(body.runs[0]._r.rPr.rFonts.get(qn('w:eastAsia')),p['cjk'])
+            self.assertEqual(body.paragraph_format.line_spacing,p['leading'])
+            self.assertEqual(body.paragraph_format.first_line_indent.pt,p['indent'])
+            self.assertAlmostEqual(result.sections[0].left_margin.inches,p['margin'],places=2)
+
+    def test_explicit_builtin_ignores_saved_school_and_protects_complex_layout(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td, patch.dict('os.environ',{'PAPERFIT_HOME':td}):
+            root=Path(td)
+            src=root/'source.docx'
+            make_reference(src)
+            templates.learn(src,'saved',root)
+            templates.set_default('saved',root)
+            doc=Document()
+            doc.add_paragraph('普通正文')
+            doc.add_table(rows=2,cols=2)
+            doc.save(src)
+            out=root/'basic.docx'
+            with patch.object(cli,'emit'):
+                self.assertEqual(cli.main(['reformat',str(src),'--builtin','--out',str(out)]),0)
+                self.assertNotEqual(cli.main(['reformat',str(src),'--template','missing','--out',str(root/'bad.docx')]),0)
+            self.assertFalse((root/'bad.docx').exists())
+            self.assertEqual(templates.default_name(root),'saved')
+            self.assertEqual(Document(out).paragraphs[0].runs[0].font.size.pt,12)
+            self.assertEqual(Document(out).sections[0].page_width,doc.sections[0].page_width)
+
+
 if __name__=='__main__':unittest.main()

@@ -45,3 +45,41 @@ class Onboarding(unittest.TestCase):
     def test_no_workspace_interpreter(self):
         with self.assertRaisesRegex(ValueError,'separate'):
             agent.setup(self.app)
+
+    def seed_desktop(self):
+        import json
+        def create(runtime,ws,wheels):
+            py=runtime/('Scripts/python.exe' if agent.os.name=='nt' else 'bin/python')
+            py.parent.mkdir()
+            py.touch()
+            (runtime/'binding.json').write_text(json.dumps({'workspace':str(ws)}),encoding='utf8')
+            return [str(py),'-I','-X','utf8','-m','paperfit.desktop']
+        listing={'templates':[],'default':None}
+        with patch.object(agent,'create',side_effect=create),patch.object(agent,'verify',return_value=listing),patch.object(agent,'run'):
+            agent.setup(self.ws)
+        receipt=self.dest/'install.json'
+        info=json.loads(receipt.read_text(encoding='utf8'))
+        del info['builtin_reformat']
+        receipt.write_text(json.dumps(info),encoding='utf8')
+        return create,listing,receipt
+
+    def test_same_version_refresh_is_explicit_and_preserves_backup(self):
+        create,listing,receipt=self.seed_desktop()
+        before=receipt.read_bytes()
+        with self.assertRaisesRegex(ValueError,'升级'):
+            agent.setup(self.ws)
+        self.assertEqual(before,receipt.read_bytes())
+        with patch.object(agent,'create',side_effect=create),patch.object(agent,'verify',return_value=listing),patch.object(agent,'run'):
+            result=agent.setup(self.ws,upgrade=True)
+            self.assertEqual(result['action'],'UPGRADED')
+            self.assertIn('reformat OLD.docx --builtin',(self.dest/'SKILL.md').read_text(encoding='utf8'))
+            self.assertEqual((self.ws/'.paperfit'/result['transaction']/'previous/install.json').read_bytes(),before)
+            self.assertEqual(agent.setup(self.ws,upgrade=True)['action'],'REUSED')
+
+    def test_failed_refresh_keeps_installed_copy(self):
+        create,_,receipt=self.seed_desktop()
+        original=receipt.read_bytes()
+        with patch.object(agent,'create',side_effect=create),patch.object(agent,'verify',side_effect=ValueError('failed')):
+            with self.assertRaisesRegex(ValueError,'failed'):
+                agent.setup(self.ws,upgrade=True)
+        self.assertEqual(receipt.read_bytes(),original)

@@ -239,6 +239,40 @@ def geometry_change(doc, geo):
     return changed
 
 
+def chinese_layout():
+    """Read the very same Word styles built for CN_REPORT. No external reference."""
+    from docx import Document
+    from .word_engine import Builder, PROFILES
+    doc=Document()
+    Builder.configure_layout(doc,PROFILES['CN_REPORT'],True)
+    names={'body':'Normal', **{f'heading{i}':f'Heading {i}' for i in range(1,5)}}
+    effective={}
+    for role in sorted(ROLES | {'heading4'}):
+        style=doc.styles[names.get(role,'AW '+role.title())].element
+        pp=sx.props(sx.child(style,'pPr'),sx.P_ATTR)
+        rp=sx.props(sx.child(style,'rPr'),sx.R_ATTR)
+        if role.startswith('heading'):
+            pp.setdefault('jc',{'val':'left'})
+        effective[role]=(pp,rp)
+    sec=doc.sections[0]._sectPr
+    geo=sx.props(sec,{'pgSz':{'w','h'},'pgMar':{'top','bottom','left','right','footer'}})
+    return effective,geo
+
+
+def basic_role(ref,p,reason):
+    """Only recover roles with strong evidence. Never reinterpret protected objects."""
+    if reason=='unknown_style' and normalized(ref.name(ref.sid(p))) in ('heading4','标题4'):
+        return 'heading4'
+    if reason!='ambiguous_role':
+        return None
+    text=sx.txt(p).strip()
+    if re.fullmatch(r'\[\d+\]\s+.+',text):
+        return 'reference'
+    if re.fullmatch(r'(?:图|表)\s*\d+(?:[.-]\d+)*\s+.+',text):
+        return 'caption'
+    return None
+
+
 def apply(source, profile, output, *, review=None, page_layout=False, section_index=None):
     source, output = Path(source), Path(output)
     require(output.suffix.lower()=='.docx' and source.resolve()!=output.resolve() and not output.exists(), '请使用新的 DOCX 输出路径。')
@@ -246,7 +280,11 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
     ref = load(source)
     original = ref.doc
     doc = deepcopy(original)
-    effective, geo, _ = sx.prepare(profile,page_mode='reference')
+    builtin=profile is None
+    if builtin:
+        effective,geo=chinese_layout()
+    else:
+        effective, geo, _ = sx.prepare(profile,page_mode='reference')
     ps = paragraphs(doc)
     overrides = reviewed_overrides(source,review,len(ps))
     members=section_members(ref)
@@ -257,7 +295,7 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
     preserved = Counter()
     # Apply only role mappings grounded in the learned profile. No guessed
     # fallback typography for roles the reference did not contain.
-    observed = {k for k,v in profile['roles'].items() if v['origin']=='observed'}
+    observed = set(effective) if builtin else {k for k,v in profile['roles'].items() if v['origin']=='observed'}
     observed.add('body')
     blocked = {'protected_structure','unsupported_container','nested_table','object_or_math_paragraph','section_or_frame_paragraph','empty_or_nontext','toc','list_preserved'}
     for i,(p, old) in enumerate(zip(ps,paragraphs(original),strict=True)):
@@ -266,6 +304,15 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
             preserved['outside_selected_section']+=1
             continue
         role, reason = classify(ref,old)
+        if builtin and role is None:
+            role=basic_role(ref,old,reason)
+        if builtin and role=='body':
+            text=sx.txt(old).strip()
+            if text in ('原创性声明','论文使用授权书','中文摘要','英文摘要') or re.fullmatch(r'附录\s*[A-Z0-9一二三四五六七八九十]+(?:\s+.*)?',text):
+                role,reason=None,'front_heading'
+            elif i<20 and (re.match(r'^(?:教学点|专业|学生姓名|姓名|学号|导师|指导教师|指导老师|学院|班级|日期)\s*[:：]',text)
+                           or re.fullmatch(r'\d{4}年\d{1,2}月(?:\d{1,2}日)?',text)):
+                role,reason=None,'cover_metadata'
         if i in overrides:
             selected = overrides[i]
             if selected == 'preserve':
@@ -303,7 +350,16 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
         changed[i]=edit
         counts[role]+=1
     require(changed or page_layout, '没有可安全重排的段落；请检查角色映射和模板。')
-    geometry = geometry_change(doc,geo) if page_layout else {}
+    # Use CN_REPORT paper size for simple single-section drafts. Do not resize
+    # existing figures, tables, floating anchors, section or column layouts.
+    section=doc.find(q('body')+'/'+q('sectPr'))
+    auto_page=(builtin and section_index is None and section is not None
+               and len(list(doc.iter(q('sectPr'))))==1
+               and all(section.find(q(k)) is not None for k in ('pgSz','pgMar'))
+               and section.find(q('pgSz')).get(q('orient'),'portrait')=='portrait'
+               and not doc.xpath('.//w:tbl|.//w:object|.//w:drawing|.//w:pict|.//w:txbxContent|'
+                                 './/w:cols[@w:num>1 or w:col]|.//*[local-name()="oMath"]',namespaces=sx.NS))
+    geometry = geometry_change(doc,geo) if page_layout or auto_page else {}
     require(neutral(original,changed,geometry)==neutral(doc,changed,geometry), '非排版 XML 结构发生变化，拒绝输出。')
     output.parent.mkdir(parents=True,exist_ok=True)
     with staging(output.parent) as td:
@@ -323,4 +379,4 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
             'nonformat_xml_equal':True,'reference_conversion':'NOT_PERFORMED','desktop_word':'NOT_RUN',
             'limitations':['Original fields, headings/lists, equations, images, table geometry and non-main-story content retained.',
                            'Bold/italic/color, character-styled runs and object paragraphs retained; unknown roles require review.',
-                           'Page layout opt-in; pagination may change; visual conformity requires review.']}
+                           'Pagination may change; visual conformity requires review.']}

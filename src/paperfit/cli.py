@@ -230,7 +230,9 @@ def parser():
     r=sub.add_parser("reformat")
     r.add_argument("source",type=Path)
     r.add_argument("--out",required=True,type=Path)
-    r.add_argument("--template")
+    choice=r.add_mutually_exclusive_group()
+    choice.add_argument("--template")
+    choice.add_argument("--builtin",action="store_true",help="Use the built-in CN_REPORT without a reference")
     r.add_argument("--review",type=Path)
     r.add_argument("--page-layout",action="store_true")
     r.add_argument("--section",type=int)
@@ -361,13 +363,15 @@ def main(argv=None):
             result=reformat.inspect(a.source)
         elif a.cmd=="reformat":
             from . import templates, reformat
-            name=a.template or templates.default_name()
-            if not name:
-                raise ValueError("请先学习或选择参考 Word 模板。")
-            item=templates.get(name)
-            if "thesis_plan" in item:raise ValueError("完整论文组装模板仅支持新建论文；重排请选择正文模板。")
-            result=reformat.apply(a.source,item["profile"],a.out,review=read_json(a.review) if a.review else None,page_layout=a.page_layout,section_index=a.section)
+            name=None if a.builtin else (a.template or templates.default_name())
+            item=templates.get(name) if name else None
+            if item is not None and "thesis_plan" in item:raise ValueError("完整论文组装模板仅支持新建论文；重排请选择正文模板。")
+            result=reformat.apply(a.source,item["profile"] if item is not None else None,a.out,
+                                  review=read_json(a.review) if a.review else None,page_layout=a.page_layout,
+                                  section_index=a.section)
             result["template"]=name
+            if item is None:
+                result.update(word_profile="CN_REPORT",layout_source="built-in")
         else:
             result=audit_document(a.source)
         emit(result)

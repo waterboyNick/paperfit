@@ -139,13 +139,25 @@ class Builder:
         return d
     def setup(self):
         d=self.doc;p=self.profile;sec=d.sections[0];course_report=self.m.spec['profile']=='CN_REPORT'
+        self.width=self.configure_layout(d,p,course_report,self.template)
         if not self.template:
+            f=sec.footer.paragraphs[0];f.alignment=WD_ALIGN_PARAGRAPH.CENTER;f.paragraph_format.first_line_indent=Pt(0);field(f,'PAGE',1)
+        d.core_properties.title=self.m.spec['title'];d.core_properties.subject='';d.core_properties.author='';d.core_properties.keywords='';d.core_properties.comments=''
+        st=d.settings.element;old=st.find(qn('w:updateFields'))
+        if old is not None:st.remove(old)
+        st.append(el('updateFields',val='true'))
+
+    @staticmethod
+    def configure_layout(d,p,course_report,template=None):
+        """Shared page settings and role styles for generation and existing DOCX files."""
+        sec=d.sections[0]
+        if not template:
             sec.page_width=Inches(8.27);sec.page_height=Inches(11.69);sec.top_margin=sec.bottom_margin=Inches(p.get('vertical_margin',.83));sec.left_margin=sec.right_margin=Inches(p['margin']);sec.footer_distance=Inches(.35)
-        self.width=(sec.page_width-sec.left_margin-sec.right_margin)/12700
-        require(self.width>=240,'Template text area too narrow')
+        width=(sec.page_width-sec.left_margin-sec.right_margin)/12700
+        require(width>=240,'Template text area too narrow')
         def style(name,size,bold=False,align=None,before=0,after=5,leading=None,indent=0,keep=False,heading=False):
             exists=name in d.styles
-            if self.template and exists and (name=='Normal' or name.startswith('Heading ')):return
+            if template and exists and (name=='Normal' or name.startswith('Heading ')):return
             s=d.styles[name] if exists else d.styles.add_style(name,WD_STYLE_TYPE.PARAGRAPH)
             if name!='Normal':s.base_style=d.styles['Normal']
             s.font.name=p['latin'];s.font.size=Pt(size);s.font.bold=bold;s.font.color.rgb=RGBColor.from_string('171717');s.element.get_or_add_rPr().rFonts.set(qn('w:eastAsia'),p['heading'] if heading else p['cjk']);f=s.paragraph_format;f.space_before=Pt(before);f.space_after=Pt(after);f.line_spacing=leading or p['leading'];f.first_line_indent=Pt(indent);f.widow_control=True;f.keep_with_next=keep
@@ -166,12 +178,8 @@ class Builder:
         style('AW Cell',p.get('cell_size',10),align=A.CENTER,before=2,after=2,leading=1.13)
         style('AW Note',p.get('note_size',9.5),after=5,leading=1.15)
         style('AW Reference',p.get('reference_size',10),after=4,leading=1.2);s=d.styles['AW Reference'];s.paragraph_format.left_indent=Pt(17);s.paragraph_format.first_line_indent=Pt(-17)
-        if not self.template:
-            f=sec.footer.paragraphs[0];f.alignment=A.CENTER;f.paragraph_format.first_line_indent=Pt(0);field(f,'PAGE',1)
-        d.core_properties.title=self.m.spec['title'];d.core_properties.subject='';d.core_properties.author='';d.core_properties.keywords='';d.core_properties.comments=''
-        st=d.settings.element;old=st.find(qn('w:updateFields'))
-        if old is not None:st.remove(old)
-        st.append(el('updateFields',val='true'))
+        return width
+
     def add_math(self,p,tex,inline,width=None):
         self.cursor+=1;m=self.m.math[self.cursor-1];require(m['latex']==tex and m['inline']==inline,'Math order mismatch');p.add_run(f'{MARK}{self.cursor:05d}');self.math_widths[self.cursor]=width or self.width
         pp=p._p.get_or_add_pPr()
