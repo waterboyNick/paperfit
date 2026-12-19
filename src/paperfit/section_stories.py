@@ -1,7 +1,7 @@
 """Rebuild effective section stories from passive samples and local metadata."""
 import re
 from docx.oxml import OxmlElement
-from . import style_extraction as sx, hybrid_plan, thesis_structure as ts, auto_cover
+from . import style_extraction as sx, hybrid_plan, thesis_structure as ts, auto_cover, written
 
 q=sx.q
 
@@ -35,6 +35,43 @@ def describe(root):
     return next((v for v in items if v[1]),next((v for v in items if v[2]),(None,False,False)))
 
 
+def fixed_institution_header(ref,source):
+    """Accept a literal document designation only when a written directive
+    and a field-free sample agree. Never bring over sample runs or links.
+    """
+    if source is None or any(x.tag in (q('fldChar'),q('instrText'),q('fldSimple'),q('hyperlink'))
+                             for x in source.iter()):
+        return None
+    value=sx.txt(source).strip()
+    compact=''.join(value.split())
+    institution=re.match(r'[一-鿿]{2,15}?(?:大学|学院|研究院)',compact)
+    if not institution or len(value)>56 or not auto_cover.DESIGNATION.fullmatch(compact[institution.end():]):
+        return None
+    if re.search('姓名|作者|学号|导师|题目|标题|个人|示例|样例|某某|填写|张三|李四',compact):
+        return None
+    directive=re.compile(r'页眉(?:的)?(?:文字|内容|标题)?(?:统一)?(?:设置|写|设)?(?:为|是|成)?[：:]?[“「"]'
+                         +re.escape(compact)+r'[”」"]')
+    if any(directive.search(''.join(t.split())) for _,t in written.locations(ref)):
+        return value
+    return None
+
+
+def install_border(p,ref,source):
+    if source is None:
+        return
+    # Direct formatting (including explicit nil) wins over the source style.
+    for node in [source,*reversed(ref.chain(ref.sid(source)))]:
+        border=node.find('w:pPr/w:pBdr',sx.NS)
+        if border is None:
+            continue
+        pr=p._p.get_or_add_pPr()
+        existing=pr.find(q('pBdr'))
+        if existing is not None:
+            pr.remove(existing)
+        pr.insert_element_before(auto_cover.clean(border),'w:shd','w:tabs','w:spacing','w:ind','w:jc')
+        return
+
+
 def rebuild(story,ref,source,page,value):
     story.is_linked_to_previous=False
     root=story._element
@@ -51,9 +88,7 @@ def rebuild(story,ref,source,page,value):
             for tag in order:
                 if tag in attrs and tag not in ('pageBreakBefore','keepNext','outlineLvl','numPr'):
                     target.append(sx.elt(tag,attrs[tag]))
-        border=source.find('w:pPr/w:pBdr',sx.NS)
-        if border is not None:
-            p._p.get_or_add_pPr().insert_element_before(auto_cover.clean(border),'w:spacing','w:ind','w:jc')
+        install_border(p,ref,source)
     if p.alignment is None:
         p.alignment=1
     if page:
@@ -100,18 +135,30 @@ def apply(path,doc,indices,title,rules):
             info={role:describe(links.get((role,variant))) for role in ('header','footer')}
             fallback=numbered and variant=='default' and not any(t[1] for t in info.values())
             for role,(source,page,visible) in info.items():
+                fixed=fixed_institution_header(ref,source) if (
+                    zone=='body' and role=='header' and not page and visible) else None
+                if fixed:
+                    record.setdefault('fixed_headers',{})[variant]=sx.digest(fixed.encode('utf8'))
                 if zone=='body' and variant=='default' and rules.get(role):
                     # The generated body story already reflects explicit written overrides.
                     current=getattr(out,role)
                     _,has_page,has_content=describe(sx.xml(current._element.xml.encode()))
                     if has_content and (role=='header' or has_page):
-                        record['variants'][variant+'_'+role]='page' if has_page else 'local_title'
+                        if role=='header' and not has_page:
+                            paragraph=current.paragraphs[0]
+                            if fixed:
+                                ts.check(len(current.paragraphs)==1 and len(paragraph.runs)==1,
+                                         'Unexpected generated header structure')
+                                paragraph.runs[0].text=fixed
+                            install_border(paragraph,ref,source)
+                        record['variants'][variant+'_'+role]=('page' if has_page else
+                                                              'fixed_designation' if fixed else 'local_title')
                         continue
                 page=numbered and (page or fallback and role=='footer')
-                text=title if visible and not page and numbered and role=='header' else ''
+                text=(fixed or title) if visible and not page and numbered and role=='header' else ''
                 rebuild(getattr(out,prefix+role),ref,source,page,text)
                 record['variants'][variant+'_'+role]=('default_page' if fallback and role=='footer' else
-                    'page' if page else 'local_title' if text else 'empty')
+                    'page' if page else 'fixed_designation' if fixed else 'local_title' if text else 'empty')
     return result
 
 
@@ -130,7 +177,10 @@ def audit(path,records):
         for key,kind in record['variants'].items():
             variant,role=key.split('_')
             ts.check((role,variant) in links,'Missing story')
-            _,page,visible=describe(links[role,variant])
+            sample,page,visible=describe(links[role,variant])
+            if kind=='fixed_designation':
+                ts.check(sample is not None and sx.digest(sx.txt(sample).encode('utf8'))==
+                         record['fixed_headers'][variant],'Fixed header changed')
             ts.check(page==(kind in ('page','default_page')) and visible==(kind!='empty'),'Story changed')
             checked+=1
     return checked

@@ -129,7 +129,7 @@ def audit_document(path):
     from . import visual_preflight
     layout_risks=visual_preflight.check_document(path)
     return {
-        "status": "BLOCKED" if layout_risks["issues"] else crossrefs["status"], "layout_risk_audit":layout_risks, "scope": "main-story explicit global cross-references and inventory only",
+        "status": "BLOCKED" if layout_risks["issues"] else crossrefs["status"], "layout_risk_audit":layout_risks, "scope": "main-story cross-references and object inventory only",
         "ole_objects": len(ole), "mathtype_prog_id": sum(x.get("ProgID") == "Equation.DSMT4" for x in ole),
         "omml": len(omml), "cross_reference_audit": crossrefs,
         "template_conformance": "NOT_CHECKED", "desktop_word": "NOT_RUN",
@@ -168,6 +168,12 @@ def self_test(with_math=False):
 def parser():
     p=argparse.ArgumentParser(prog="paperfit", description="PaperFit 本地 Word 排版工具（开发版）")
     sub=p.add_subparsers(dest="cmd", required=True)
+    fmt=sub.add_parser("format",help="将 DOCX 初稿排成新副本，默认使用内置中文格式")
+    fmt.add_argument("source",type=Path)
+    for option in ("out","reference","rules","fields","review"):
+        fmt.add_argument("--"+option,type=Path)
+    fmt.add_argument("--approved-image",action="append",default=[])
+    fmt.add_argument("--preview",action="store_true")
     d=sub.add_parser("doctor")
     d.add_argument("--math",action="store_true")
     d.add_argument("--workspace",type=Path)
@@ -284,6 +290,12 @@ def parser():
     al.add_argument("--numbering",choices=("keep","decimal3","decimal4","chinese4"),default="keep")
     al.add_argument("--sheet",type=Path)
     al.add_argument("--preview",action="store_true")
+    pages=sub.add_parser("check-toc",help="核对排版稿目录，可另存为适合本机分页的副本")
+    pages.add_argument("source",type=Path)
+    pages.add_argument("--preview",action="store_true",help="与 --out 同时使用，保留同次核对的 PDF")
+    other=pages.add_mutually_exclusive_group()
+    other.add_argument("--pdf",type=Path)
+    other.add_argument("--out",type=Path)
     a=sub.add_parser("audit")
     a.add_argument("source",type=Path)
     return p
@@ -295,7 +307,13 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8",errors="backslashreplace")
     a=parser().parse_args(argv)
     try:
-        if a.cmd=="fidelity":
+        if a.cmd=="format":
+            from . import delivery
+            result=delivery.run(a)
+        elif a.cmd=="check-toc":
+            from .rich_fit import audit_toc
+            result=audit_toc(a.source,a.pdf,out=a.out,preview=a.preview)
+        elif a.cmd=="fidelity":
             from . import fidelity
             result=fidelity.score(a.reference,a.output,read_json(a.locations))
         elif a.cmd in ("auto-fit","auto-inspect","requirements","audit-rules"):
@@ -379,7 +397,18 @@ def main(argv=None):
             return 1
         return 1 if result.get("status")=="BLOCKED" else 0
     except Exception as exc:
-        emit({**runtime.failure(exc),"message":"操作未完成，请查看具体原因；不要重复尝试或修改系统权限。"})
+        result=runtime.failure(exc)
+        if a.cmd=='format':
+            result['message']='未能生成可验证的副本，原稿已保留。'
+            if isinstance(exc,FileExistsError) or '另存为新文件' in str(exc):
+                result['message']='已有同名文件，请让助手另存为新的排版稿。'
+            elif 'Missing or ambiguous draft marker' in str(exc) or 'Missing or ambiguous keywords' in str(exc):
+                result['message']='初稿缺少清晰的中英文摘要、关键词或参考文献标题，无法自动分节。'
+            elif 'cover' in str(exc).lower() or 'template hash' in str(exc).lower():
+                result['message']='模板或封面信息与本次复核不一致，请先让助手重新核对模板。'
+        else:
+            result['message']='操作未完成，请查看具体原因；不要重复尝试或修改系统权限。'
+        emit(result)
         return 1
 
 if __name__ == "__main__":

@@ -3,13 +3,15 @@ from copy import deepcopy
 from pathlib import Path
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 
 from docx import Document
 from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
+from docx.shared import Pt
 
-from . import style_extraction as sx, thesis_structure as ts, crossref_gate
+from . import style_extraction as sx, thesis_structure as ts, crossref_gate, toc_fields
 from .word_desktop import gate
 
 q, check = sx.q, ts.check
@@ -214,17 +216,60 @@ def numbering(doc, scheme):
     return spec
 
 
+def office_command():
+    """Discover an installed local renderer without changing the user's PATH."""
+    for name in ('soffice','libreoffice'):
+        path=shutil.which(name)
+        if path:
+            return path
+    if os.name=='nt':
+        for env in ('ProgramW6432','ProgramFiles','ProgramFiles(x86)'):
+            base=os.environ.get(env)
+            if base and Path(base).is_absolute():
+                folder=Path(base)/'LibreOffice'/'program'
+                for name in ('soffice.com','soffice.exe'):
+                    if (folder/name).is_file():
+                        return str(folder/name)
+    if os.sys.platform=='darwin':
+        path=Path('/Applications/LibreOffice.app/Contents/MacOS/soffice')
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def pdf_pages(pdf):
+    binary=shutil.which('pdftotext')
+    if binary:
+        raw=subprocess.run([binary,'-enc','UTF-8','-layout',str(pdf),'-'],check=True,
+                           capture_output=True,timeout=90).stdout.decode()
+        pages=raw.split('\f')
+        if not pages[-1].strip():
+            pages.pop()
+    else:
+        try:
+            from pypdf import PdfReader
+            from pypdf.errors import PyPdfError
+        except ImportError as exc:
+            raise ValueError('PDF text reader unavailable') from exc
+        try:
+            with Path(pdf).open('rb') as inp:
+                pages=[p.extract_text(extraction_mode='layout') for p in PdfReader(inp).pages]
+        except PyPdfError as exc:
+            raise ValueError('Cannot read rendered PDF') from exc
+    check(pages,'No pages in rendered PDF')
+    return [[key(line) for line in p.splitlines() if key(line)] for p in pages]
+
+
 def render(path, root):
-    folder = Path(tempfile.mkdtemp(dir=root))
-    def command(args):
-        return subprocess.run(args,check=True,capture_output=True,timeout=90).stdout
-    command(['soffice','-env:UserInstallation='+(folder/'profile').as_uri(),
-             '--headless','--convert-to','pdf','--outdir',str(folder),str(path.resolve())])
-    pdf = folder/(path.stem+'.pdf')
-    pages = command(['pdftotext','-enc','UTF-8','-layout',str(pdf),'-']).decode().split('\f')
-    if not pages[-1].strip():
-        pages.pop()
-    return pdf,[[key(line) for line in p.splitlines() if key(line)] for p in pages]
+    office=office_command()
+    if not office:
+        raise FileNotFoundError('LibreOffice unavailable')
+    folder = Path(tempfile.mkdtemp(dir=root)).resolve()
+    subprocess.run([office,'-env:UserInstallation='+(folder/'profile').as_uri(),
+                    '--headless','--convert-to','pdf','--outdir',str(folder),str(path.resolve())],
+                   check=True,capture_output=True,timeout=90)
+    pdf=folder/(path.stem+'.pdf')
+    return pdf,pdf_pages(pdf)
 
 
 def locate(pages, label):
@@ -260,21 +305,112 @@ def page_map(doc, pages):
     return result
 
 
+def _toc_targets(doc, toc):
+    """Bind only if the ordered heading text and levels identify each target."""
+    after=False
+    result=[]
+    last=toc[-1]._p
+    for p in doc.paragraphs:
+        if not after:
+            after=p._p is last
+            continue
+        level=prop(p,'outlineLvl')
+        if level is None or level.get(q('val')) not in ('0','1','2'):
+            continue
+        if len(result)==len(toc):
+            return []
+        row=toc[len(result)]
+        label=key(row.text.split('\t')[0])
+        title=key(p.text)
+        if not title or not (label==title or (prop(p,'numPr') is not None and label.endswith(title))):
+            return []
+        if int(row.style.style_id[-1])!=1+int(level.get(q('val'))):
+            return []
+        result.append(p)
+    return result if len(toc)==len(result) else []
+
+
 def cache(doc, numbers):
+    """Cache verified pages inside the TOC, with native heading PAGEREF links."""
     toc = rows(doc)
-    check(len(toc)==len(numbers) and len([n for n in doc._element.iter(q('instrText'))
+    check(toc and len(toc)==len(numbers) and len([n for n in doc._element.iter(q('instrText'))
           if (n.text or '').strip().startswith('TOC ')])==1, 'Expected one generated TOC')
-    for p,n in zip(toc,numbers):
+    targets=_toc_targets(doc,toc)
+    if not targets and any(n is None for n in numbers):
+        return 0
+    marks=list(doc._element.iter(q('bookmarkStart')))
+    names={m.get(q('name'),'').casefold() for m in marks}
+    next_id=max([int(m.get(q('id'))) for m in marks if m.get(q('id'),'').isdecimal()],default=0)+1
+    for i,(p,n) in enumerate(zip(toc,numbers)):
         check('\t' not in p.text and not p._p.xpath('.//w:hyperlink'), 'TOC already refreshed')
         sec = next(s for s in doc.sections if s._sectPr is p._p.xpath('following::w:sectPr')[0])
         width = sec.page_width-sec.left_margin-sec.right_margin-(sec.gutter or 0)
         tabs=p.paragraph_format.tab_stops
         tabs.clear_all()
-        tabs.add_tab_stop(width,WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
-        end = p._p.xpath('./w:r[w:fldChar[@w:fldCharType="end"]]')
-        run = p.add_run('\t'+str(n))
+        # At the exact text edge some PDF exporters drop the page link's hit
+        # rectangle for a single digit. Keep newly created stops just inside.
+        tabs.add_tab_stop(width-Pt(1),WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
+        end=p._p.xpath('./w:r[w:fldChar[@w:fldCharType="end"]]')
+        if targets:
+            p.add_run('\t')
+            while f'pftoc{next_id}' in names:
+                next_id+=1
+            target=targets[i]._p
+            name=f'PFToc{next_id}'
+            target.insert(int(target.pPr is not None),sx.elt('bookmarkStart',dict(id=next_id,name=name)))
+            target.append(sx.elt('bookmarkEnd',dict(id=next_id)))
+            next_id+=1
+            p.add_run()._r.append(sx.elt('fldChar',dict(fldCharType='begin',dirty='true')))
+            code=sx.elt('instrText')
+            code.text=f' PAGEREF {name} \\h '
+            code.set('{http://www.w3.org/XML/1998/namespace}space','preserve')
+            p.add_run()._r.append(code)
+            p.add_run()._r.append(sx.elt('fldChar',dict(fldCharType='separate')))
+            value=sx.elt('t')
+            value.text=str(n) if n is not None else None
+            p.add_run()._r.append(value)
+            p.add_run()._r.append(sx.elt('fldChar',dict(fldCharType='end')))
+        else:
+            p.add_run('\t'+str(n))
         if end:
-            end[0].addprevious(run._r)
+            p._p.append(end[0])
+    if targets:
+        toc_fields.bind(doc,toc,targets)
+    return len(targets)
+
+
+def prepare_toc(doc):
+    # Enable live references even without a renderer. Never guess an initial page.
+    toc=rows(doc)
+    if not toc:
+        return {}
+    count=cache(doc,[None]*len(toc))
+    return dict(toc_links=count,toc_mode='NATIVE_WITH_LIVE_PAGES' if count else 'NATIVE_ONLY')
+
+
+def recache(doc, numbers):
+    """Update PaperFit's own result runs only. Reject manually edited structures."""
+    toc=rows(doc)
+    check(len(toc)==len(numbers) and toc,'No matching TOC')
+    cached=['\t' in p.text for p in toc]
+    if not any(cached):
+        return cache(doc,numbers)
+    check(all(cached),'Mixed TOC cache')
+    if any(p._p.xpath('.//w:instrText[contains(.,"PAGEREF")]') for p in toc):
+        results=toc_fields.bind(doc,toc,_toc_targets(doc,toc))
+        for result,n in zip(results,numbers):
+            result.text=str(n)
+        return len(results)
+    for p in toc:
+        # Early versions used one tab and one static number after the label.
+        check(re.fullmatch(r'[^\t]+\t\d+',p.text) and not p._p.xpath('./w:hyperlink|./w:fldSimple'),
+              'Unrecognized TOC result')
+        tab=p._p.xpath('./w:r/w:tab')
+        result=p._p.xpath('./w:r/w:t')[-1]
+        check(len(tab)==1 and tab[0].getparent() is result.getparent() and
+              list(result.getparent())==[tab[0],result],'Unexpected TOC page cache')
+        p._p.remove(result.getparent())
+    return cache(doc,numbers)
 
 
 def locate_front(pages, label):
@@ -397,7 +533,8 @@ def align(reference,source,out,scheme='keep',preview=False,sheet=None,*,reconstr
             first_pdf,pages=render(path,td)
             if rows(doc):
                 numbers=page_map(doc,pages)
-                cache(doc,numbers)
+                if cache(doc,numbers):
+                    toc_fields.request_refresh(doc.settings.element)
                 doc.save(path)
                 gate(path)
                 pdf,final=render(path,td)

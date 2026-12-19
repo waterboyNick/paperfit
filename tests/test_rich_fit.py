@@ -89,3 +89,22 @@ class RichFit(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rich_fit.build(self.template,self.source,self.out,review,{},approved)
             self.assertFalse(self.out.exists())
+
+
+class FigureReferences(unittest.TestCase):
+    def test_static_figure_reference_is_linked_before_renumbering(self):
+        fixture=RichFit('test_cli_roundtrip')
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        d=Document(fixture.source)
+        next(p for p in d.paragraphs if p.text.startswith('参见资料')).add_run('参见图1，另已绘图2次。')
+        d.save(fixture.source)
+        t=Document(fixture.template)
+        t.add_paragraph('图2-1 说明')
+        t.save(fixture.template)
+        fixture.response['source_sha256']=sx.digest(fixture.template.read_bytes())
+        result=rich_fit.build(fixture.template,fixture.source,fixture.out,fixture.response,{})
+        self.assertEqual(result['draft']['figure_links'],1)
+        self.assertEqual(result['chapter_captions']['references'],1)
+        text=''.join(p.text for p in Document(fixture.out).paragraphs)
+        self.assertIn('参见图1-1，另已绘图2次。',text)

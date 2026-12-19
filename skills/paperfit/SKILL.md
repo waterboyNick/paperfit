@@ -20,7 +20,8 @@ description: 在具备本地终端和文件访问能力的 Agent 中生成可编
 
 ## 用户任务
 
-- 用户只交初稿说“帮我排版”就直接使用内置中文基础版 CN_REPORT，无需学校模板、附加设置或启动 Word。已有 DOCX 用 `reformat OLD.docx --builtin --out NEW.docx`，新文稿用 `build SOURCE.json --builtin --out NEW.docx`。保留原件，自动检查并交付新副本。标题或题注不明确时先用 inspect 结合原文判断，通过 --review 传入角色，保留无法判定的段落。用户提供模板、指定要求或明确要求沿用已保存的个人默认模板时，优先按该要求执行；指定模板失败不得静默改用基础版。用户没有要求时，不询问是否需要模板，也不默认复用上一次学校的样式。
+- 用户只交初稿说“帮我排版”时，运行 `format 稿件.docx` 自动另存为中文基础版，已有学校要求优先遵循。新建结构化文档用 `build SOURCE.json --builtin --out NEW.docx`。不让用户编写配置文件，不自动沿用上次学校的格式。已有稿件不需要打开 Word。
+- 收到学校模板后，助手运行 `requirements 模板.docx --packet hybrid --assembly`，在文稿允许的范围内按证据核对并写入本地复核文件，再用 `format 稿件.docx --reference 模板.docx --rules 复核.json`。只对已检查且获准复用的标志追加 --approved-image。用户需要 PDF 时加 --preview。只交付实际生成的副本，说明 notes 中的待补信息。
 - 收到参考 Word 时，优先运行 `paperfit template diagnose "参考.docx"`。读取 full_thesis、sections、body_candidates 与 recommended_next_step；PASS 仅指诊断执行完毕。完整建议映射通过时进入原有三节审阅；其他结构根据真实内容与用户意图选择代表节，必要时用 `paperfit template body-inspect "参考.docx" --section N` 检查普通段落，核对 role_samples 与原件哈希，确认后设置 APPROVED，再用 `paperfit template learn "参考.docx" --name NAME --review REVIEW.json`。手工角色映射只批准确实核对的样本，不能伪造用户确认；若仅能学习正文，必须说明封面与页码未迁移。诊断不保存模板；review 中的文字预览仅留本地。详见 docs/TEMPLATE_DIAGNOSIS.md。
 - 对不同分节中存在有效样本的真实参考稿，优先用 `paperfit template roles-inspect "参考.docx"` 保存本地检查 JSON；实际核对 geometry_section、role_samples 和 rules（只选真实普通文字 run，书面规则必须有依据，冲突请确认），再 `paperfit template roles-learn "参考.docx" --name NAME --review REVIEW.json`。见 docs/TEMPLATE_DIAGNOSIS.md。build 报告的 role_provenance 与 unconfirmed_roles_used 区分有限样本/规则及兜底。支持普通正文四级标题，目录仍1–3级；不复制参考编号或完整多节前置页，不自动批准歧义。
 - 学习模板：`paperfit template learn "参考.docx" --name "毕业论文"`；向用户展示观察到的角色和未确认规则。用户要求长期使用时，执行 `paperfit template default "毕业论文"`。
@@ -60,3 +61,10 @@ Ordinary document tasks never install or upgrade a working PaperFit environment.
 - 用户要求重建封面及跨节页眉页脚，或稿件含独立行 PNG/JPEG、纯文字脚注、文末纯文本附录与致谢时，优先按上一步完成结构复核。用 `auto-inspect 模板.docx --rules 结构.json --graphics-dir 新目录` 核对候选封面图形，仅对获准本地复用的图形逐一传入 --approved-image SHA256。用 `auto-fit 模板.docx 初稿.docx --rich --rules 结构.json --out 新稿.docx --preview`，有补充字段用 --fields。无 LibreOffice 时可省略 --preview，并标明未核验分页。报告未填写的字段、默认样式、页码回退、图形和脚注数、规则差异及缺失的结构样本。候选稿需复核，不宣称原样复刻。仅封面样本无法确定正文要求。复杂对象超出上述范围时保留原稿并用 --preserve。
 - 有学校 DOCX 和完整论文初稿时，先用 `auto-inspect 模板.docx --graphics-dir 新建本地核图目录`，对于有中英文摘要、关键词、顺序数字引文和参考文献的简单初稿，直接调用 `auto-fit 模板.docx 初稿.docx --out 新稿.docx`，无需手写 JSON。复杂初稿含图片、MathType、合并表格、现有域时保留原件，使用 `auto-fit 模板.docx 初稿.docx --preserve --out 保留结构候选.docx` 仅调整可识别段落格式，核对 objects、crossrefs、roles_formatted，提示封面、页眉、目录和编号均沿用原稿。引用告警保留并说明。不得删除公式、插图、脚注或引文来通过检查。已有结构化文稿时可沿用 `auto-fit 模板.docx 文稿.json --out 新稿.docx`，自动取样并重建外封面。已确认可复用的校名或校徽逐一追加 `--approved-image SHA256`，必须在本地看过图形并有用户授权，勿自动批准全部候选。用 `--fields 字段.json` 补充已知字段，缺失项不虚构。有预览依赖时加 `--preview --sheet 预览.png`。该命令已执行 align，不重复处理。核对 story_samples 的样式来源、heading_policy.levels 的逐级编号依据和 front_matter 的声明候选数、初稿声明数、疑似内封。只用初稿提供的声明文字，缺页须提示，勿代签或代填授权。查看未填字段、缺失图形与复核提示，仅交付新副本，禁止把自动候选标为审核通过。详见 docs/THESIS.md。
 - 完整论文 plan/2 构建后，若原模板和成稿含可核对的摘要或目录（含方括号行内摘要），使用 `align 参考.docx 构建稿.docx --out 新副本.docx` 对齐分页。已有原生编号用默认 keep。用户要求可编辑编号且核对所有手打前缀连续、层级一致时，追加 `--numbering decimal3`、decimal4 或 chinese4，保留未改的构建稿。已具备 soffice 与 pdftotext 时追加 `--preview`，另有 pdftoppm 时加 `--sheet 对照.png`，逐页查看，区分预览缓存与 Word 实测。无法预览时保留目录域并说明待刷新。遇到 XML_ONLY 时仅检查成稿预览，禁止将该模板交给 Word 或其他渲染器；遇到 review_spacers 时明确说明空行撑页需复核。不得声称严格还原。
+
+
+## 现有文稿的判断与复核
+
+- 先判断文稿用途。模板里的示例、教学说明、不同学位的条款可能冲突，结合用户要求与上下文识别适用范围。不要按学校名称或上次选择套用。短报告保留原结构，基础版识别为完整论文时自动分节。需要调整时读 docs/REFORMAT.md，借助 inspect 和 --review 自行调整论文结构、段落角色或单张表，勿让用户写配置。
+- 复核学校模板时，按 docs/THESIS.md 可用 appendix 及 numbering 独立决定附录、图、表、公式编号。对照证据复查 written.review_locations、content_review.agent_review_locations、声明差异和缺失字段。检查未自动覆盖的要求，不猜测适用学位，不代签或擅改声明。只把需要本人决定的事项交给用户。
+- 新排版稿由程序自动处理目录。用户反馈换电脑后页码有误或要更新旧版 PaperFit 稿件时，直接用 `check-toc 稿件.docx --out 新副本.docx` 另存并核对，无需用户启动 Word。有 PDF 需求时追加 `--preview`。仅查已有预览用 `check-toc 稿件.docx --pdf 稿件.pdf`。rendered_matched 是预览中核对正确的条数，cache_matched 是 Word 存储页码正确的条数。两者可能不同，勿把跨环境的缓存差异说成预览错页。发生章节增删或改名时，须重新生成目录。只报告本次实际检查的范围。

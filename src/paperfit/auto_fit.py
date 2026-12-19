@@ -504,7 +504,13 @@ def inspect(path,graphics_dir=None,review=None):
     if review is not None:
         from . import hybrid_plan, rich_fit
         item,report=hybrid_plan.infer(path,review)
-        group=rich_fit.cover_blocks(path,review['structure'])
+        try:
+            group=rich_fit.cover_blocks(path,review['structure'])
+        except ValueError as exc:
+            if str(exc)!='No bounded cover':
+                raise
+            group=[]
+            report['cover_warning']='没有定位到完整封面，仅使用初稿提供的字段。'
     else:
         view = align.passive_reference(path)
         group,sec = cover.region(view)
