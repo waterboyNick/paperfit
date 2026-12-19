@@ -292,6 +292,7 @@ def parser():
     al.add_argument("--preview",action="store_true")
     pages=sub.add_parser("check-toc",help="核对排版稿目录，可另存为适合本机分页的副本")
     pages.add_argument("source",type=Path)
+    pages.add_argument("--preview",action="store_true",help="与 --out 同时使用，保留同次核对的 PDF")
     other=pages.add_mutually_exclusive_group()
     other.add_argument("--pdf",type=Path)
     other.add_argument("--out",type=Path)
@@ -311,7 +312,7 @@ def main(argv=None):
             result=delivery.run(a)
         elif a.cmd=="check-toc":
             from .rich_fit import audit_toc
-            result=audit_toc(a.source,a.pdf,out=a.out)
+            result=audit_toc(a.source,a.pdf,out=a.out,preview=a.preview)
         elif a.cmd=="fidelity":
             from . import fidelity
             result=fidelity.score(a.reference,a.output,read_json(a.locations))

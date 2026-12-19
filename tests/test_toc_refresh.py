@@ -64,7 +64,10 @@ class Refresh(unittest.TestCase):
                     result=rich_fit.build(self.ref,self.source,out,self.review,{})
                 self.assertEqual(result['toc'],'UPDATE_REQUIRED')
                 self.assertIn('更新目录',result['toc_note'])
-                self.assertFalse(any('\t' in p.text for p in align.rows(Document(out))))
+                self.assertEqual(result['toc_links'],5)
+                self.assertTrue(all(p.text.endswith('\t') for p in align.rows(Document(out))))
+                self.assertEqual(len(Document(out)._element.xpath(
+                    './/w:instrText[contains(.,"PAGEREF")]')),5)
                 self.assertEqual(len(align.rows(Document(out))),5)
 
     def test_unusual_tail_kept_verbatim(self):

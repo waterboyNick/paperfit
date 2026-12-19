@@ -143,9 +143,8 @@ class Builder:
         if not self.template:
             f=sec.footer.paragraphs[0];f.alignment=WD_ALIGN_PARAGRAPH.CENTER;f.paragraph_format.first_line_indent=Pt(0);field(f,'PAGE',1)
         d.core_properties.title=self.m.spec['title'];d.core_properties.subject='';d.core_properties.author='';d.core_properties.keywords='';d.core_properties.comments=''
-        st=d.settings.element;old=st.find(qn('w:updateFields'))
-        if old is not None:st.remove(old)
-        st.append(el('updateFields',val='true'))
+        from .toc_fields import request_refresh
+        request_refresh(d.settings.element)
 
     @staticmethod
     def configure_layout(d,p,course_report,template=None):

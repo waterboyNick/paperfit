@@ -237,6 +237,16 @@ def finish(path, root, report, choice, preview):
         if report['display_equations'].get('preserved'):
             notes.append('检测到原有编号或复杂公式，已保留，请核对编号。')
         build(doc,spec)
+        try:
+            word_desktop.gate(path)
+        except ValueError:
+            # Never switch on global recalculation for unverified source fields.
+            report['toc_mode']='NATIVE_ONLY'
+        else:
+            from .toc_fields import refresh_package
+            report.update(align.prepare_toc(doc))
+            if report['toc_links']:
+                refresh_package(base, reserved_ids=doc.part.rels)
     if spec or report.get('table_flow'):
         save_copy(doc,path,base,spec)
         report['scope']='CN_REPORT, verified original content and additional layout'
@@ -249,7 +259,7 @@ def finish(path, root, report, choice, preview):
         pdf,pages=align.render(path,root)
         if spec:
             numbers=rich_fit.page_numbers(doc,pages)
-            links=align.cache(doc,numbers)
+            links=align.recache(doc,numbers)
             candidate=root/'with-pages.docx'
             save_copy(doc,candidate,base,spec)
             word_desktop.gate(candidate)

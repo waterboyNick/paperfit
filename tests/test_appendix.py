@@ -41,7 +41,9 @@ class AppendixLabels(unittest.TestCase):
         report=result['appendix']
         self.assertEqual(report['mapping'],{'A':'1','B':'2'})
         self.assertTrue(report['verified'])
-        ps=[p.text for p in Document(out).paragraphs]
+        # Blank page fields have a tab stop, never a guessed page value.
+        ps=[p.text.removesuffix('\t') if p.style.style_id.startswith('TOC') else p.text
+            for p in Document(out).paragraphs]
         self.assertEqual(ps.count('附录1 数据记录'),2)
         self.assertEqual(ps.count('附录2 计算步骤'),2)
         self.assertIn('见附录1、附录2，',''.join(ps))

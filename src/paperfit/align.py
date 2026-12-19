@@ -9,8 +9,9 @@ import tempfile
 
 from docx import Document
 from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
+from docx.shared import Pt
 
-from . import style_extraction as sx, thesis_structure as ts, crossref_gate
+from . import style_extraction as sx, thesis_structure as ts, crossref_gate, toc_fields
 from .word_desktop import gate
 
 q, check = sx.q, ts.check
@@ -317,7 +318,7 @@ def _toc_targets(doc, toc):
         if level is None or level.get(q('val')) not in ('0','1','2'):
             continue
         if len(result)==len(toc):
-            break
+            return []
         row=toc[len(result)]
         label=key(row.text.split('\t')[0])
         title=key(p.text)
@@ -335,6 +336,8 @@ def cache(doc, numbers):
     check(toc and len(toc)==len(numbers) and len([n for n in doc._element.iter(q('instrText'))
           if (n.text or '').strip().startswith('TOC ')])==1, 'Expected one generated TOC')
     targets=_toc_targets(doc,toc)
+    if not targets and any(n is None for n in numbers):
+        return 0
     marks=list(doc._element.iter(q('bookmarkStart')))
     names={m.get(q('name'),'').casefold() for m in marks}
     next_id=max([int(m.get(q('id'))) for m in marks if m.get(q('id'),'').isdecimal()],default=0)+1
@@ -344,7 +347,9 @@ def cache(doc, numbers):
         width = sec.page_width-sec.left_margin-sec.right_margin-(sec.gutter or 0)
         tabs=p.paragraph_format.tab_stops
         tabs.clear_all()
-        tabs.add_tab_stop(width,WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
+        # At the exact text edge some PDF exporters drop the page link's hit
+        # rectangle for a single digit. Keep newly created stops just inside.
+        tabs.add_tab_stop(width-Pt(1),WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
         end=p._p.xpath('./w:r[w:fldChar[@w:fldCharType="end"]]')
         if targets:
             p.add_run('\t')
@@ -361,13 +366,26 @@ def cache(doc, numbers):
             code.set('{http://www.w3.org/XML/1998/namespace}space','preserve')
             p.add_run()._r.append(code)
             p.add_run()._r.append(sx.elt('fldChar',dict(fldCharType='separate')))
-            p.add_run(str(n))
+            value=sx.elt('t')
+            value.text=str(n) if n is not None else None
+            p.add_run()._r.append(value)
             p.add_run()._r.append(sx.elt('fldChar',dict(fldCharType='end')))
         else:
             p.add_run('\t'+str(n))
         if end:
             p._p.append(end[0])
+    if targets:
+        toc_fields.bind(doc,toc,targets)
     return len(targets)
+
+
+def prepare_toc(doc):
+    # Enable live references even without a renderer. Never guess an initial page.
+    toc=rows(doc)
+    if not toc:
+        return {}
+    count=cache(doc,[None]*len(toc))
+    return dict(toc_links=count,toc_mode='NATIVE_WITH_LIVE_PAGES' if count else 'NATIVE_ONLY')
 
 
 def recache(doc, numbers):
@@ -378,27 +396,21 @@ def recache(doc, numbers):
     if not any(cached):
         return cache(doc,numbers)
     check(all(cached),'Mixed TOC cache')
-    links=doc._element.xpath('.//w:instrText[starts-with(normalize-space(.),"PAGEREF ")]')
-    targets=_toc_targets(doc,toc)
-    if links:
-        check(len(links)==len(toc)==len(targets),'Ambiguous TOC links')
-    for i,(p,n) in enumerate(zip(toc,numbers)):
+    if any(p._p.xpath('.//w:instrText[contains(.,"PAGEREF")]') for p in toc):
+        results=toc_fields.bind(doc,toc,_toc_targets(doc,toc))
+        for result,n in zip(results,numbers):
+            result.text=str(n)
+        return len(results)
+    for p in toc:
+        # Early versions used one tab and one static number after the label.
         check(re.fullmatch(r'[^\t]+\t\d+',p.text) and not p._p.xpath('./w:hyperlink|./w:fldSimple'),
               'Unrecognized TOC result')
+        tab=p._p.xpath('./w:r/w:tab')
         result=p._p.xpath('./w:r/w:t')[-1]
-        check(result.text==p.text.split('\t')[1],'Unexpected TOC number run')
-        if links:
-            name=links[i].text.strip().split()[1]
-            check(links[i].getparent().getparent() is p._p and re.fullmatch(r'PFToc\d+',name)
-                  and name in targets[i]._p.xpath('./w:bookmarkStart/@w:name'),'Unrecognized TOC link')
-            result.text=str(n)
-        else:
-            # PaperFit v18 used one tab and one static number after the label.
-            tab=p._p.xpath('./w:r/w:tab')
-            check(len(tab)==1 and tab[0].getparent() is result.getparent() and
-                  list(result.getparent())==[tab[0],result],'Unexpected TOC page cache')
-            p._p.remove(result.getparent())
-    return len(links) if links else cache(doc,numbers)
+        check(len(tab)==1 and tab[0].getparent() is result.getparent() and
+              list(result.getparent())==[tab[0],result],'Unexpected TOC page cache')
+        p._p.remove(result.getparent())
+    return cache(doc,numbers)
 
 
 def locate_front(pages, label):
@@ -521,7 +533,8 @@ def align(reference,source,out,scheme='keep',preview=False,sheet=None,*,reconstr
             first_pdf,pages=render(path,td)
             if rows(doc):
                 numbers=page_map(doc,pages)
-                cache(doc,numbers)
+                if cache(doc,numbers):
+                    toc_fields.request_refresh(doc.settings.element)
                 doc.save(path)
                 gate(path)
                 pdf,final=render(path,td)

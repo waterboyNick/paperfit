@@ -32,16 +32,20 @@ def paragraphs(doc):
     return list(doc.xpath('/w:document/w:body//w:p', namespaces=sx.NS))
 
 
+def require_editable(parts):
+    require(not any(n.lower().startswith('_xmlsignatures/') for n in parts), '签名文档不能直接修改。')
+    if 'word/settings.xml' in parts:
+        settings = sx.xml(parts['word/settings.xml'])
+        require(not any(p.get(q('enforcement'), '0') in ('1', 'true', 'on')
+                        for p in settings.iter(q('documentProtection'))), '文档受编辑保护。')
+
+
 def load(path):
     path = Path(path)
     require(path.suffix.lower() == '.docx', '仅支持可信的 DOCX 文件。')
     ref = sx.Reference(path)
     require(ref.doc.tag == q('document'), '不支持该 Word XML 类型。')
-    require(not any(n.lower().startswith('_xmlsignatures/') for n in ref.pkg), '签名文档不能直接修改。')
-    if 'word/settings.xml' in ref.pkg:
-        settings = sx.xml(ref.pkg['word/settings.xml'])
-        require(not any(p.get(q('enforcement'), '0') in ('1', 'true', 'on')
-                        for p in settings.iter(q('documentProtection'))), '文档受编辑保护。')
+    require_editable(ref.pkg)
     for n, data in ref.pkg.items():
         if n.endswith('.rels'):
             require(not any(x.get('TargetMode') == 'External' and

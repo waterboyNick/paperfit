@@ -67,4 +67,4 @@ Ordinary document tasks never install or upgrade a working PaperFit environment.
 
 - 先判断文稿用途。模板里的示例、教学说明、不同学位的条款可能冲突，结合用户要求与上下文识别适用范围。不要按学校名称或上次选择套用。短报告保留原结构，基础版识别为完整论文时自动分节。需要调整时读 docs/REFORMAT.md，借助 inspect 和 --review 自行调整论文结构、段落角色或单张表，勿让用户写配置。
 - 复核学校模板时，按 docs/THESIS.md 可用 appendix 及 numbering 独立决定附录、图、表、公式编号。对照证据复查 written.review_locations、content_review.agent_review_locations、声明差异和缺失字段。检查未自动覆盖的要求，不猜测适用学位，不代签或擅改声明。只把需要本人决定的事项交给用户。
-- 核对输出内容、分页与目录。check-toc 稿件.docx --pdf 稿件.pdf 可复核同一份预览。换电脑重排或旧目录有偏差时，check-toc 稿件.docx --out 新副本.docx 可按本机分页另存并复查。不要把不同环境的页码拼在一起。需要给出配套 PDF 时从同一次排版生成。无法验证的项目单列。
+- 新排版稿由程序自动处理目录。用户反馈换电脑后页码有误或要更新旧版 PaperFit 稿件时，直接用 `check-toc 稿件.docx --out 新副本.docx` 另存并核对，无需用户启动 Word。有 PDF 需求时追加 `--preview`。仅查已有预览用 `check-toc 稿件.docx --pdf 稿件.pdf`。rendered_matched 是预览中核对正确的条数，cache_matched 是 Word 存储页码正确的条数。两者可能不同，勿把跨环境的缓存差异说成预览错页。发生章节增删或改名时，须重新生成目录。只报告本次实际检查的范围。

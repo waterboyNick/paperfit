@@ -315,4 +315,14 @@ rows 完整替换本轮范围内的文字候选，包括 body 与 heading1 至 h
 - `appendix` 可用 `{"style":"decimal","evidence":"d25"}` 指定有原文支持的附录方式。可选 decimal、latin、chinese。选择 `{"style":"preserve"}` 保留原稿。表内引用、脚注引用或不明目标需确认，不拆开改。
 - `numbering` 按 figure、table、equation 独立处理。例 `{"figure":{"mode":"-","evidence":"d20"},"table":{"mode":".","evidence":"d22"},"equation":{"mode":"defer"}}`。证据编号应来自本次文档。图表还支持 global，即全文连续。defer 暂不施加按章规则，提示复核。
 - `content_review.checks` 是有证据位置的估算。把实际学位、专业与模板上下文对照，再解读数量和强制程度。agent_review_locations 仅列候选。按 part、paragraph 定位回原文。文献语种为估算，英文单词总数无法直接验证实词数。声明和授权书只对照，保留作者的原文。
-- 短数据表与表题尽量同页，长表允许跨页并重复表头。输出的 toc_verification 只针对当前渲染。目录与标题能逐条对应时，页码含指向正文书签的 PAGEREF 域。已有稿可用 `check-toc 稿件.docx --pdf 稿件.pdf` 核对 Word 缓存、PDF 目录及正文。换环境用 `check-toc 稿件.docx --out 新副本.docx`。只有二次核对通过才另存。此操作仅刷新受支持的 PaperFit 目录，不重排旧稿的图表或其他格式。
+- 短数据表与表题尽量同页，长表允许跨页并重复表头。
+
+## 换电脑后的目录
+
+`format` 在基础版完整论文和学校模板版中逐条匹配目录与正文标题。核对文字、大纲级别和书签后，`toc_mode=NATIVE_WITH_LIVE_PAGES` 表示两种读取方式共用目录文字和页码。支持 w15 的阅读器可读取完整 Word TOC 域，其他兼容阅读器可直接计算指向标题的 PAGEREF 域。使用的是 OOXML 兼容标记，只切换外层域的起止标记。没有宏、后台进程或固定分页符。兼容模式只更新已有标题的页码，若在此模式中编辑、增删标题或另存后需重建目录，请使用原始排版稿重新排版。
+
+程序在可核对的文稿中请求打开时刷新。是否执行取决于软件和阅读模式。没有可用的预览工具时，页码结果留空并标为 UPDATE_REQUIRED，无法确认时勿承诺已刷新。静态预览器可能只显示上次保存的页码。需要固定版面时配套交付同一次排版的 PDF。
+
+- 用户说“这份排版稿换电脑后目录错了”，用 `check-toc 稿件.docx --out 新副本.docx`。需要配套 PDF 时加 `--preview`。本机重排、回填和再次核对均成功后才交付。保留原件，只处理能识别的 PaperFit 目录，不改变正文排版。
+- 已有同一次导出的 PDF 时用 `check-toc 稿件.docx --pdf 稿件.pdf`。只读核对不会启动 Office。rendered_matched 统计 PDF 目录与正文一致的条数，cache_matched 统计 DOCX 缓存与该正文一致的条数。matched 和 PASS 要求两者同时相符。换字体后预览正确但缓存落后时，可以为只显示缓存的阅读器生成新副本。
+- 仅页码变化时不要改写章节、插入人为分页或替换字体。Word 已修改过的目录、受保护文档和不能安全绑定的标题请保留原件，必要时在 Word 中更新整个目录。

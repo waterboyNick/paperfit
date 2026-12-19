@@ -353,21 +353,34 @@ def toc_verification(doc,pages,scope='local_render'):
         printed=hits[0] if len(hits)==1 else None
         if printed!=actual or cached!=actual:
             mismatches.append(dict(label=label,cached=cached,printed=printed,actual=actual))
+    # A reader can show the correct recomputed page without saving the file.
+    # Keep the strict joint count as well as reporting the two facts separately.
+    printed_misses=sum(m['printed']!=m['actual'] for m in mismatches)
+    cache_misses=sum(m['cached']!=m['actual'] for m in mismatches)
+    if printed_misses:
+        message='当前预览中有目录页码不符或无法定位的条目。'
+    elif cache_misses:
+        message='当前预览中的目录页码全部正确，文件保存的页码与本机分页有差异。'
+    else:
+        message='目录和当前 PDF 正文页码一致。'
     return dict(status='REVIEW_REQUIRED' if mismatches else 'PASS',scope=scope,
                 total=len(numbers),matched=len(numbers)-len(mismatches),
-                mismatches=mismatches,desktop_word='NOT_RUN',
-                message=('目录与当前渲染结果存在差异或有条目无法定位，请核对。' if mismatches else
-                         '目录和当前 PDF 正文页码一致。换用其他字体或排版软件后可能重新分页。'))
+                rendered_matched=len(numbers)-printed_misses,cache_matched=len(numbers)-cache_misses,
+                mismatches=mismatches,desktop_word='NOT_RUN',message=message)
 
 
-def audit_toc(docx,pdf=None,*,out=None):
+def audit_toc(docx,pdf=None,*,out=None,preview=False):
     """Check a PaperFit thesis against a PDF or refresh a separate local copy."""
     from zipfile import ZipFile, ZIP_DEFLATED
     from .runtime import staging
     docx=Path(docx).expanduser().resolve(strict=True)
     check(docx.suffix.lower()=='.docx','请提供带有目录的 Word 排版稿。')
     check(not (pdf and out),'请单独选择核对已有 PDF 或生成本机重排副本。')
+    check(not preview or out,'导出预览需要单独的 Word 副本。')
     pkg=word_desktop.gate(docx)
+    if out:
+        from .reformat import require_editable
+        require_editable(pkg)
     doc=Document(docx)
     check(align.rows(doc),'未识别出可核对的目录行。')
     if pdf:
@@ -377,6 +390,8 @@ def audit_toc(docx,pdf=None,*,out=None):
     if out:
         out=Path(out).expanduser().absolute()
         check(out.suffix.lower()=='.docx' and not os.path.lexists(out),'请另存为新的 Word 文件。')
+        if preview:
+            check(not os.path.lexists(out.with_suffix('.pdf')),'请为预览选择新的文件名。')
     with staging(out.parent if out else docx.parent) as root:
         staged=root/'copy.docx'
         staged.write_bytes(docx.read_bytes())
@@ -387,22 +402,32 @@ def audit_toc(docx,pdf=None,*,out=None):
             return before
         links=align.recache(doc,page_numbers(doc,pages))
         check(links==before['total'],'目录与正文标题无法逐条关联，已保留原稿。')
-        # Keep all parts except the main story byte-identical. Re-open that
-        # story and check the manuscript outside field results as well.
+        # Update only the main story and the document refresh setting.
+        from .toc_fields import refresh_package
+        parts=pkg.copy()
+        refresh_package(parts)
         candidate=root/'verified.docx'
         with ZipFile(candidate,'w',ZIP_DEFLATED) as archive:
-            for name,data in pkg.items():
+            for name,data in parts.items():
                 archive.writestr(name,sx.serial(doc._element) if name=='word/document.xml' else data)
         final=word_desktop.gate(candidate)
         check(word_desktop.text_signature(pkg)==word_desktop.text_signature(final),'正文文字发生变化。')
         crossref_gate.require_complete(candidate)
-        _,pages=align.render(candidate,root)
+        rendered,pages=align.render(candidate,root)
         report=toc_verification(Document(candidate),pages)
-        report.update(previous=before,links=links)
+        report.update(previous=before,links=links,toc_mode="NATIVE_WITH_LIVE_PAGES")
         if report['status']=='PASS':
             check(docx.read_bytes()==staged.read_bytes(),'核对期间原文件有变化。')
+            report['output_sha256']=sx.digest(candidate.read_bytes())
             os.link(candidate,out)
-            report.update(output=str(out),output_sha256=sx.digest(candidate.read_bytes()))
+            if preview:
+                try:
+                    os.link(rendered,out.with_suffix('.pdf'))
+                except OSError:
+                    out.unlink()
+                    raise
+                report['preview']=str(out.with_suffix('.pdf'))
+            report['output']=str(out)
         return report
 
 
@@ -425,7 +450,7 @@ def paginate(doc,final,root,values,report,thesis):
     check(identity(pages),'Cover identity not visible')
     if align.rows(doc):
         numbers=page_numbers(doc,pages)
-        links=align.cache(doc,numbers)
+        links=align.recache(doc,numbers)
         pdf,pages=render()
         current=page_numbers(doc,pages)
         if current!=numbers:
@@ -504,6 +529,7 @@ def build(reference,source,out,review,values,approved=(),preview=None,*,allow_pr
         report['table_flow']=table_flow.apply(doc)
         report['figure_flow']=table_flow.fit_figures(doc)
         keep_short_groups(doc)
+        report.update(align.prepare_toc(doc))
         final=root/'result.docx'
         doc.save(final)
         report.update(status='REVIEW_REQUIRED',visual='NOT_RUN',review_required=True)
