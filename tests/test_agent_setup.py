@@ -74,6 +74,8 @@ class Onboarding(unittest.TestCase):
             self.assertEqual(result['action'],'UPGRADED')
             instructions=(self.dest/'SKILL.md').read_text(encoding='utf8')
             self.assertIn("--diagnose --decisions",instructions)
+            self.assertIn("layout 已排版.docx --case",instructions)
+            self.assertIn("--candidate",instructions)
             self.assertIn("review_id",instructions)
             self.assertIn('format 稿件.docx',instructions)
             self.assertIn('format 稿件.docx --reference 模板.docx --rules 复核.json',instructions)

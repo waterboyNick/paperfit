@@ -141,6 +141,10 @@ def run(args):
                       output_sha256=sx.digest(result.read_bytes()),
                       status='REVIEW_REQUIRED' if notes or report.get('review_required') else 'PASS',
                       message='已另存待复核稿，原稿引用疑点仍保留。' if pending else '已生成可编辑的排版稿，原稿已保留。')
+        if not pending:
+            report['next_action']='REVIEW_LAYOUT' if align.office_command() else 'REVIEW_STRUCTURE'
+            report['layout_review']=dict(source=str(output),guide='docs/REFORMAT.md',
+                                          status='NOT_RUN',command='layout')
         # Link only after all checks have passed. A simultaneous run cannot
         # replace existing output. If the second link fails, retire our first.
         os.link(result,output)

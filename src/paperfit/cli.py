@@ -175,6 +175,8 @@ def parser():
     fc.add_argument("--clean-title",action="store_true")
     for key in ("original","reference","plan"):
         fc.add_argument("--"+key,type=Path)
+    from . import layout_loop
+    layout_loop.register(sub)
     fmt=sub.add_parser("format",help="将 DOCX 初稿排成新副本，默认使用内置中文格式")
     fmt.add_argument("source",type=Path)
     fmt.add_argument("--diagnose",action="store_true")
@@ -319,6 +321,9 @@ def main(argv=None):
         if a.cmd=="format":
             from . import delivery
             result=delivery.run(a)
+        elif a.cmd=="layout":
+            from . import layout_loop
+            result=layout_loop.run(a)
         elif a.cmd=="finish-copy":
             from . import finish_copy
             result=finish_copy.run(a)

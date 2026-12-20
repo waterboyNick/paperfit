@@ -39,6 +39,12 @@ description: 在具备本地终端和文件访问能力的 Agent 中生成可编
 - 逐项对照初稿前置信息。专业、院系、班级、作者等事实应保留。混合了草稿状态的行按语义拆分，仅省略确属过程标识的字样。模板没有对应栏时尽量在副标题附近放回原文字段，模板明确不允许时告知用户。复核页眉、标题样式继承的横线，基础版已自动去除默认标题底线，旧稿可以用 finish-copy 已排版.docx --clean-title --out 新副本.docx。保留学校指定装饰。
 - 有封面独立分节时，用同一渲染器比对校徽、题目和信息栏位置，特别检查浮动表转为行内表后的偏移。若需校正，运行 finish-copy 已排版.docx --original 原稿.docx --reference 模板.docx --inspect。根据返回的 plan 和零基块号写本地复核文件，填写 reason。spacing 按封面块号指定 before、after、left、right 的绝对磅值，tables 按表块号指定 indent 磅值及 single 布尔值。可选 retain 里的 block 是原稿块号，text 为须保留的逐字片段，after 为封面插入位置的前一块号，gap 为新行段后磅值。只使用当前稿件的实测值。
 - 将 --inspect 换为 --plan 复核文件.json --out 新副本.docx，重新渲染并核对封面、正文、页码、图表引用及未填字段。没有渲染证据时不得宣称位置一致。仅向用户交付核验后的版本，勿要求用户操作这些命令。
+
+### 交付前的自主试排
+
+把第一次成功排出的副本当作可回退的基线。有离线渲染条件时，主动用 `layout 已排版.docx --case 本次新目录` 读取真实页面、块号和疑点。读 docs/REFORMAT.md 的“自主试排”一节。不要把第一份副本直接当作最终验收。无渲染条件、受保护内容或原稿待复核时，尊重原有检查边界，保留可用副本，说明实际覆盖范围。
+
+结合用户意图和模板，自己判断哪些现象需要改。看整页及相邻页面，不能只看提示、页数或统计值。若发现问题，提出有依据的假设，试做可逆改动，比较渲染结果与原稿，发现副作用就换假设或回退。可通过 --candidate 验证自己制作的版面副本。不要为单个文稿修改 PaperFit 源码或全局设置。正常分节和封面留白应保留。不重复无变化的试验。没有更好的候选就选 base。使用 --pick 和 --why 记录实际核对结果并交付新文件。仅在用户工作区允许保留本地经验时，用 --lessons 记录不含文稿内容的统计，旧经验只能作为线索。
 - 收到参考 Word 时，优先运行 `paperfit template diagnose "参考.docx"`。读取 full_thesis、sections、body_candidates 与 recommended_next_step；PASS 仅指诊断执行完毕。完整建议映射通过时进入原有三节审阅；其他结构根据真实内容与用户意图选择代表节，必要时用 `paperfit template body-inspect "参考.docx" --section N` 检查普通段落，核对 role_samples 与原件哈希，确认后设置 APPROVED，再用 `paperfit template learn "参考.docx" --name NAME --review REVIEW.json`。手工角色映射只批准确实核对的样本，不能伪造用户确认；若仅能学习正文，必须说明封面与页码未迁移。诊断不保存模板；review 中的文字预览仅留本地。详见 docs/TEMPLATE_DIAGNOSIS.md。
 - 对不同分节中存在有效样本的真实参考稿，优先用 `paperfit template roles-inspect "参考.docx"` 保存本地检查 JSON；实际核对 geometry_section、role_samples 和 rules（只选真实普通文字 run，书面规则必须有依据，冲突请确认），再 `paperfit template roles-learn "参考.docx" --name NAME --review REVIEW.json`。见 docs/TEMPLATE_DIAGNOSIS.md。build 报告的 role_provenance 与 unconfirmed_roles_used 区分有限样本/规则及兜底。支持普通正文四级标题，目录仍1–3级；不复制参考编号或完整多节前置页，不自动批准歧义。
 - 学习模板：`paperfit template learn "参考.docx" --name "毕业论文"`；向用户展示观察到的角色和未确认规则。用户要求长期使用时，执行 `paperfit template default "毕业论文"`。
