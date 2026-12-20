@@ -168,6 +168,13 @@ def self_test(with_math=False):
 def parser():
     p=argparse.ArgumentParser(prog="paperfit", description="PaperFit 本地 Word 排版工具（开发版）")
     sub=p.add_subparsers(dest="cmd", required=True)
+    fc=sub.add_parser("finish-copy",help="复核并另存已排版副本")
+    fc.add_argument("source",type=Path)
+    fc.add_argument("--out",type=Path)
+    fc.add_argument("--inspect",action="store_true")
+    fc.add_argument("--clean-title",action="store_true")
+    for key in ("original","reference","plan"):
+        fc.add_argument("--"+key,type=Path)
     fmt=sub.add_parser("format",help="将 DOCX 初稿排成新副本，默认使用内置中文格式")
     fmt.add_argument("source",type=Path)
     fmt.add_argument("--diagnose",action="store_true")
@@ -312,6 +319,9 @@ def main(argv=None):
         if a.cmd=="format":
             from . import delivery
             result=delivery.run(a)
+        elif a.cmd=="finish-copy":
+            from . import finish_copy
+            result=finish_copy.run(a)
         elif a.cmd=="check-toc":
             from .rich_fit import audit_toc
             result=audit_toc(a.source,a.pdf,out=a.out,preview=a.preview)

@@ -90,6 +90,23 @@ class Structure(TestCase):
         self.assertEqual(len(self.run_basic()[0].sections),1)
         self.assertEqual(len(self.run_basic('thesis')[0].sections),3)
 
+    def test_toc_independent_of_bibliography(self):
+        d=Document()
+        d.add_heading('题名',0)
+        for text in ['内容提要','摘要内容','关键词：示例']:
+            d.add_paragraph(text)
+        for i in range(1,4):
+            d.add_heading(str(i)+' 主题',1)
+            d.add_paragraph('示例内容。')
+        d.save(self.src)
+        short,_=self.run_basic()
+        self.assertEqual(len(short.sections),1)
+        self.assertEqual(short.paragraphs[0]._p.xpath('./w:pPr/w:pBdr/w:bottom/@w:val'),['nil'])
+        full,report=self.run_basic('thesis')
+        self.assertEqual(report['toc_links'],3)
+        self.assertEqual(len(full.sections),3)
+        self.assertNotIn('参考文献',full._element.xml)
+
     def test_existing_stories_win(self):
         self.source()
         d=Document(self.src)

@@ -97,6 +97,13 @@ def register(dest,prefix,ws,dirs):
 - 遇到非标准章节标题，按原文含义判断。学校版决定文件 sections 可选 abstract、abstract_en、bibliography，每项含 paragraph、原样 text 和 reason。只映射确认的独立标题，禁止用正文代替缺失章节。用模板 hybrid 包核对适用范围、正文示例和规定冲突，重新核对输出的 written_audit 与实际页面。基础版的角色仍通过 --review 选择。
 - 基础版若有静态图表或公式引用，补好题注后先预演，从 labels、short_paragraphs、context 和原文核对所有对象。可在决定文件增加 links，包含 chapters（全文连续编号用空数组，按章编号用有序正文章标题段落索引）、reason（编号依据）、resolve（没有误引用时用空对象）。只有确实能定位的错误才改，resolve 键为审计条目的“段落索引:起始偏移”，值含 label（同类目标题注段落索引）和 reason（内容、邻近对象、章节等依据）。不能按最近距离猜测，存在多种解释就保留原文，改用待复核流程。用户要求保持原字时禁止修改引用文字。学校版按模板规则重建，不混用 links。
 - 每次修改决定后读回实际文档和审计，确认引用文字与目标相符，图表、公式及正文完整，核对可用的预览。向用户说明更正的原编号、目标和依据。缺预览或仍有冲突应如实说明，不把结构通过当作 Word 验收。
+
+### 交付前核对初稿信息与页面
+
+- 目录依据用户要求、模板、篇幅和标题层级决定。短课程论文未要求时通常保留原结构。缺少参考文献不妨碍生成目录，有参考文献也不代表必须生成目录；不得凭空解释原因。基础版有封面、摘要和章节结构，且确需目录时可在 --review 中选 structure=thesis，读回实际生成状态。
+- 逐项对照初稿前置信息。专业、院系、班级、作者等事实应保留。混合了草稿状态的行按语义拆分，仅省略确属过程标识的字样。模板没有对应栏时尽量在副标题附近放回原文字段，模板明确不允许时告知用户。复核页眉、标题样式继承的横线，基础版已自动去除默认标题底线，旧稿可以用 finish-copy 已排版.docx --clean-title --out 新副本.docx。保留学校指定装饰。
+- 有封面独立分节时，用同一渲染器比对校徽、题目和信息栏位置，特别检查浮动表转为行内表后的偏移。若需校正，运行 finish-copy 已排版.docx --original 原稿.docx --reference 模板.docx --inspect。根据返回的 plan 和零基块号写本地复核文件，填写 reason。spacing 按封面块号指定 before、after、left、right 的绝对磅值，tables 按表块号指定 indent 磅值及 single 布尔值。可选 retain 里的 block 是原稿块号，text 为须保留的逐字片段，after 为封面插入位置的前一块号，gap 为新行段后磅值。只使用当前稿件的实测值。
+- 将 --inspect 换为 --plan 复核文件.json --out 新副本.docx，重新渲染并核对封面、正文、页码、图表引用及未填字段。没有渲染证据时不得宣称位置一致。仅向用户交付核验后的版本，勿要求用户操作这些命令。
 """
     (dest/'SKILL.md').write_text(text,encoding='utf8')
     cfg=dict(schema='paperfit-desktop/1',version=i.version(),mode='desktop',math=False,builtin_reformat=True,source_id=source_id(),

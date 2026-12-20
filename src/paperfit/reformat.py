@@ -527,6 +527,11 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
         edit = {'p':list(pvals),'r':{}}
         if pvals:
             replace_props(prop_container(p,'pPr'),pvals,P_ORDER)
+        if publication and role=='title':
+            from .finish_copy import inherited_title,clean_title
+            if inherited_title(ref,old):
+                clean_title(p)
+                edit['p'].append('pBdr')
         for j,run in enumerate(plain_runs(p)):
             vals = {k:rp[k] for k in R if k in rp}
             oldrp = run.find(q('rPr'))

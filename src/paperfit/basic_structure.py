@@ -26,11 +26,11 @@ def plan(doc, requested, added_footer):
         return None, 'preserve'
     ps = doc.paragraphs
     labels = [align.key(p.text).rstrip('：:') for p in ps]
-    zh = [i for i,t in enumerate(labels) if t in ('摘要','中文摘要','内容摘要')]
+    zh = [i for i,t in enumerate(labels) if t in ('摘要','中文摘要','内容摘要','内容提要')]
     refs = [i for i,t in enumerate(labels) if t in ('参考文献','references')]
-    if len(zh)!=1 or len(refs)!=1 or not 0 < zh[0] < refs[0]:
+    if len(zh)!=1 or len(refs)>1 or not 0 < zh[0] < (refs or [len(ps)])[0]:
         return None, 'markers'
-    front, end = zh[0], refs[0]
+    front, end = zh[0], (refs or [len(ps)])[0]
     decl = [i for i in range(1,front) if draft.declaration_title(labels[i])]
     en = [i for i in range(front+1,end) if labels[i] in ('abstract','英文摘要')]
     if len(en)>1:
@@ -98,8 +98,7 @@ def build(doc, spec):
                 run.font.name='Times New Roman'
                 run._r.get_or_add_rPr().get_or_add_rFonts().set(q('eastAsia'),'宋体')
         fmt.space_after=Pt(40 if not i else 3)
-        if i==0 and p.style.style_id=='Title':
-            sx.set_ordered(p._p.get_or_add_pPr(),el('pBdr'))
+
     entries=[]
     for i,level in spec['entries']:
         p=ps[i]
