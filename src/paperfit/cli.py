@@ -170,6 +170,8 @@ def parser():
     sub=p.add_subparsers(dest="cmd", required=True)
     fmt=sub.add_parser("format",help="将 DOCX 初稿排成新副本，默认使用内置中文格式")
     fmt.add_argument("source",type=Path)
+    fmt.add_argument("--diagnose",action="store_true")
+    fmt.add_argument("--decisions",type=Path)
     for option in ("out","reference","rules","fields","review"):
         fmt.add_argument("--"+option,type=Path)
     fmt.add_argument("--approved-image",action="append",default=[])

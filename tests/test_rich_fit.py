@@ -108,3 +108,24 @@ class FigureReferences(unittest.TestCase):
         self.assertEqual(result['chapter_captions']['references'],1)
         text=''.join(p.text for p in Document(fixture.out).paragraphs)
         self.assertIn('参见图1-1，另已绘图2次。',text)
+
+
+class ReviewedSections(unittest.TestCase):
+    def test_custom_markers(self):
+        fixture=RichFit()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        doc=Document(fixture.source)
+        aliases={}
+        for i,role,text in [(2,'abstract','内容提要'),(5,'abstract_en','Executive Summary'),(13,'bibliography','Works Cited')]:
+            doc.paragraphs[i].text=text
+            aliases[role]=dict(paragraph=i,text=text,reason='核对前后文及版式')
+        doc.save(fixture.source)
+        original=fixture.source.read_bytes()
+        result=rich_fit.build(fixture.template,fixture.source,fixture.out,fixture.response,{},sections=aliases)
+        self.assertEqual(result['rich']['footnotes'],1)
+        self.assertEqual(fixture.source.read_bytes(),original)
+        self.assertIn('Sample text.',Document(fixture.out)._element.xml)
+        aliases['abstract']['paragraph']=3
+        with self.assertRaises(ValueError):
+            rich_fit.prepare(fixture.source,fixture.root/'plain.docx',sections=aliases)

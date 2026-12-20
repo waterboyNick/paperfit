@@ -76,9 +76,12 @@ def restore_end_spacing(doc,lines):
         p=next(it,None)
 
 
-def prepare(path,plain,appendix_plan=None):
+def prepare(path,plain,appendix_plan=None,sections=None):
     pkg=word_desktop.gate(path)
     doc=Document(path)
+    if sections:
+        from .manuscript import section_aliases
+        section_aliases(doc._element,sections)
     notes=pkg.get('word/footnotes.xml')
     if notes:
         allowed=set('footnotes footnote p pPr pStyle r rPr rStyle footnoteRef t tab br separator continuationSeparator spacing ind jc rFonts sz szCs b i lang color vertAlign'.split())
@@ -472,7 +475,7 @@ def paginate(doc,final,root,values,report,thesis):
     return pdf
 
 
-def build(reference,source,out,review,values,approved=(),preview=None,*,allow_preview_fallback=False):
+def build(reference,source,out,review,values,approved=(),preview=None,*,allow_preview_fallback=False,sections=None):
     """New outputs only. Pictures require the explicit list of approved SHA256 digests."""
     from . import section_stories
     reference,source,out=map(Path,(reference,source,out))
@@ -489,7 +492,7 @@ def build(reference,source,out,review,values,approved=(),preview=None,*,allow_pr
         original.write_bytes(source.read_bytes())
         from . import appendix
         appendix_plan=appendix.plan(ref,review)
-        imported,bundle=prepare(original,root/'plain.docx',appendix_plan)
+        imported,bundle=prepare(original,root/'plain.docx',appendix_plan,sections)
         values={**imported[1],**values,'title':imported[0]['title']}
         values.setdefault('body_header',values['title'])
         base=root/'base.docx'

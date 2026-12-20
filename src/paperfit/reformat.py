@@ -450,7 +450,7 @@ def page_footer(pkg, doc):
     return extra
 
 
-def apply(source, profile, output, *, review=None, page_layout=False, section_index=None, publication=False):
+def apply(source, profile, output, *, review=None, page_layout=False, section_index=None, publication=False, keep_story=False):
     source, output = Path(source), Path(output)
     require(output.suffix.lower()=='.docx' and source.resolve()!=output.resolve() and not output.exists(), '请使用新的 DOCX 输出路径。')
     source_hash = sx.digest(source.read_bytes())
@@ -580,7 +580,7 @@ def apply(source, profile, output, *, review=None, page_layout=False, section_in
     # comparison. Each has its own checks. Never reserialize untouched parts.
     extra={}
     links={}
-    if builtin and section_index is None:
+    if builtin and section_index is None and not keep_story:
         from . import crossref_gate
         extra=page_footer(ref.pkg,doc)
         if 'preserve' not in overrides.values():

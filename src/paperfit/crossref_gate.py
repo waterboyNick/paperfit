@@ -126,6 +126,21 @@ def _prose_quantity(text,match):
     return False
 
 
+def equation_cell(p):
+    """A standalone number in the last cell beside one native equation."""
+    cell=p.getparent()
+    if cell is None or cell.tag!=W+'tc' or len(cell.findall(W+'p'))!=1:
+        return False
+    left=cell.getprevious()
+    if cell.getnext() is not None or left is None or left.tag!=W+'tc':
+        return False
+    objects=list(left.iter(O+'OLEObject'))
+    maths=list(left.iter(MATH+'oMath'))
+    return (not any((t.text or '').strip() for t in left.iter(W+'t'))
+            and len(objects)+len(maths)==1
+            and (not objects or objects[0].get('ProgID','').startswith('Equation.')))
+
+
 def candidates(root):
     """Yield recognized printed identifiers with exact source positions."""
     for i,p in enumerate(root.iter(W+'p')):
@@ -139,7 +154,7 @@ def candidates(root):
                 yield i,p,'label','Equation',chapter[1],chapter.span(1),spans,fields
                 continue
         m=re.fullmatch(r'\s*'+EQ+r'\s*',bare)
-        if m and ('equation' in style or any(p.iter(O+'OLEObject'))):
+        if m and ('equation' in style or any(p.iter(O+'OLEObject')) or equation_cell(p)):
             m2=re.search(EQ,text); yield i,p,'label','Equation',m2.group(1),m2.span(1),spans,fields; continue
         m=_is_caption(p,style,text,fields) or ALG_TITLE.match(text)
         if m:
@@ -155,6 +170,9 @@ def candidates(root):
             k=kind(match.group(1))
             if _prose_quantity(text,match): continue
             if k=='Algorithm' and UNIT.match(text[match.end(2):]): continue
+            f=_field_for(spans,*match.span(2))
+            if f and re.match(r'^PAGEREF\s+\S+',f['code'].strip(),re.I) and text[:match.start(2)].endswith('\t'):
+                continue
             yield i,p,'reference',k,match.group(2),match.span(2),spans,fields
             # Unambiguous numeric range endpoint; do not treat subpanel letters
             # or adjacent measured quantities as object numbers.
@@ -196,6 +214,10 @@ def _chapter_index(root,issues):
         if heading: chapter+=1
         marks=sum(bool(re.fullmatch(r'SEQ PFChapter \\h',f['code'].strip(),re.I))
                   for f in view(p)[2])
+        # A reviewed manuscript may use localized styles or direct outline levels.
+        if marks and p.find(W+'pPr/'+W+'outlineLvl[@'+W+'val="0"]') is not None and not heading:
+            heading=True
+            chapter+=1
         markers+=marks
         if marks and (not heading or marks!=1):
             issues.append(dict(paragraph=i,reason='misplaced or repeated chapter counter'))

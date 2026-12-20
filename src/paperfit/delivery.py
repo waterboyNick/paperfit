@@ -62,7 +62,13 @@ def run(args):
     from .cli import audit_document
     source=args.source.expanduser().resolve(strict=True)
     check(source.suffix.lower()=='.docx','请提供 DOCX 格式的初稿。')
+    from . import manuscript
+    decisions=auto_fit.cli_json(getattr(args,'decisions',None))
+    if getattr(args,'diagnose',False):
+        return manuscript.prepare(source,None,decisions,True)
     reference=args.reference
+    check(not (decisions or {}).get('sections') or reference,'章节别名仅适用于模板重建。')
+    check(not reference or 'links' not in (decisions or {}),'学校版请通过模板编号复核处理图表。')
     check(reference or not (args.approved_image or args.fields or args.rules),
           '提供学校要求时请同时指定参考文档。')
     if reference:
@@ -80,6 +86,13 @@ def run(args):
     immutable={p:sx.digest(p.read_bytes()) for p in (source,reference) if p}
     with runtime.staging(output.parent) as td:
         root=Path(td)
+        original=source
+        draft=(decisions or {}).get('draft')
+        if decisions is not None:
+            source=manuscript.prepare(original,root/'prepared.docx',decisions,False)
+            check(immutable[original]==decisions['source_sha256'],'初稿已变化。')
+            if draft is not None:
+                check(not reference and '待复核' in output.stem,'保留原稿疑点时仅可另存为基础版待复核稿，请在文件名中标注待复核。')
         result=root/'formatted.docx'
         pdf=root/'formatted.pdf' if args.preview and align.office_command() else None
         available_renderer=bool(pdf)
@@ -87,33 +100,47 @@ def run(args):
             fields=auto_fit.cli_json(args.fields) if args.fields else {}
             check(isinstance(fields,dict) and all(isinstance(v,str) for v in fields.values()),'封面字段应为文字。')
             report=rich_fit.build(reference,source,result,auto_fit.cli_json(args.rules),fields,
-                                  args.approved_image,pdf,allow_preview_fallback=True)
+                                  args.approved_image,pdf,allow_preview_fallback=True,sections=(decisions or {}).get("sections"))
             if pdf and not pdf.is_file():
                 pdf=None
                 report.setdefault('layout_notes',[]).append('离线预览未通过核对，已保留可编辑稿。')
         else:
             from . import basic_structure
             review=auto_fit.cli_json(args.review)
+            if review and source!=original:
+                reformat.reviewed_overrides(original,review,len(reformat.paragraphs(sx.xml(sx.package(original)['word/document.xml']))))
+                review=dict(review,source_sha256=sx.digest(source.read_bytes()))
             choice=(review or {}).get('structure','auto')
             check(choice in ('auto','thesis','preserve'),'请检查基础版结构选项。')
+            if draft is not None:
+                choice='preserve'
             if ('preserve' in (review or {}).get('overrides',{}).values() or
                     (review or {}).get('layout',{}).get('headings')=='preserve'):
                 choice='preserve'
-            report=reformat.apply(source,None,result,review=review,publication=True)
+            report=reformat.apply(source,None,result,review=review,publication=True,keep_story=draft is not None)
             report.update(layout_source='built-in',word_profile='CN_REPORT')
             pdf=basic_structure.finish(result,root,report,choice,bool(pdf))
         audit=audit_document(result)
-        if audit['status']!='PASS':
-            return dict(status='BLOCKED',audit=audit,
+        pending=audit['status']!='PASS'
+        if pending and not (draft and not reference and manuscript.unchanged_draft(source,result,audit,draft)):
+            return dict(status='BLOCKED',audit=audit,next_action='REVIEW_MANUSCRIPT',
                         message='排版副本未通过行距或交叉引用检查，已保留初稿。')
         check(all(sx.digest(p.read_bytes())==h for p,h in immutable.items()),'原文件有变化，请核对后重新排版。')
         notes=reminders(report)
+        if decisions is not None:
+            report.update(manuscript_review=decisions,source_sha256=immutable[original],
+                          prepared_sha256=sx.digest(source.read_bytes()))
+        for token,choice in ((decisions or {}).get('links') or {}).get('resolve',{}).items():
+            notes.append(f"已依据上下文调整引用（段落 {token.split(':')[0]}），请核对。{choice['reason']}")
+        if pending:
+            notes.append('待复核稿保留了初稿中尚未验证的编号或引用，交叉引用检查未通过。')
+            report['draft_only']=True
         if args.preview and not available_renderer:
             notes.append('已保留 Word 副本。本机缺少可用的离线排版工具，未生成 PDF 预览。')
         report.update(output=str(output),desktop_word='NOT_RUN',audit=audit,notes=notes,
                       output_sha256=sx.digest(result.read_bytes()),
                       status='REVIEW_REQUIRED' if notes or report.get('review_required') else 'PASS',
-                      message='已生成可编辑的排版稿，原稿已保留。')
+                      message='已另存待复核稿，原稿引用疑点仍保留。' if pending else '已生成可编辑的排版稿，原稿已保留。')
         # Link only after all checks have passed. A simultaneous run cannot
         # replace existing output. If the second link fails, retire our first.
         os.link(result,output)

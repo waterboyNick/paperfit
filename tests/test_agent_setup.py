@@ -73,6 +73,8 @@ class Onboarding(unittest.TestCase):
             result=agent.setup(self.ws,upgrade=True)
             self.assertEqual(result['action'],'UPGRADED')
             instructions=(self.dest/'SKILL.md').read_text(encoding='utf8')
+            self.assertIn("--diagnose --decisions",instructions)
+            self.assertIn("review_id",instructions)
             self.assertIn('format 稿件.docx',instructions)
             self.assertIn('format 稿件.docx --reference 模板.docx --rules 复核.json',instructions)
             self.assertEqual(result['desktop_word'],'NOT_RUN')
