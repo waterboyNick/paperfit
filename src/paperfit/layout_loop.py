@@ -12,7 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from docx import Document
 from lxml import etree as ET
-from . import align, reformat as rf, rich_fit, runtime, style_extraction as sx, word_desktop
+from . import align, pagination_review as pagination, reformat as rf, rich_fit, runtime, style_extraction as sx, word_desktop
 from .reformat import require, q, PART
 
 FLAGS = ('keepNext','keepLines','widowControl','pageBreakBefore')
@@ -157,6 +157,28 @@ def masked(doc):
     return ET.tostring(root,method='c14n',exclusive=True)
 
 
+def planned_document(base,plan):
+    doc=sx.xml(base[PART])
+    if 'pagination' in plan:
+        pagination.apply(doc,plan['pagination'],base)
+        require(isinstance(plan['edits'],list),'试排操作应为列表。')
+        require(not any('pageBreakBefore' in edit['set'] and item['id'] in edit['ids']
+                        for edit in plan['edits'] for item in plan['pagination']['boundaries']),
+                '同一段的分页策略不能重复指定。')
+    if plan['edits'] or 'pagination' not in plan:
+        actions(doc,plan['edits'])
+    return sx.serial(doc) if ET.tostring(doc)!=ET.tostring(sx.xml(base[PART])) else base[PART]
+
+
+def verify_trial(base,trial,plan):
+    if plan and 'pagination' in plan:
+        # Section changes are only accepted by replaying the full typed plan.
+        # External candidates still use the original section-preserving guard.
+        require(trial=={**base,PART:planned_document(base,plan)},'候选与分页计划不一致。')
+    else:
+        compare(base,trial)
+
+
 def compare(base,trial):
     require(base.keys()==trial.keys() and all(base[k]==trial[k] for k in base if k!=PART),
             '修改了图片、样式、关系或其他受保护部件。')
@@ -195,7 +217,7 @@ def signals(blocks):
         nxt=next((r for r in blocks[i+1:] if r['text'].strip() or r.get('image')),None)
         if nxt and len(nxt['possible_pages'])==1 and pages!=nxt['possible_pages']:
             notes.append(dict(kind='possible_detached_heading',block=b['id'],pages=pages+nxt['possible_pages']))
-    return notes
+    return notes + pagination.hints(blocks)
 
 
 def page_images(pdf,folder,count):
@@ -313,14 +335,22 @@ def select(args,folder,source_hash,base,report):
         shutil.copyfile(folder/'copy.docx',docx)
         shutil.copyfile(folder/'preview.pdf',pdf)
         require(sha(docx)==report['docx_sha256'] and sha(pdf)==report['pdf_sha256'],'候选已变动。')
-        compare(base,word_desktop.gate(docx))
+        plan=report['plan']
+        spec=(plan or {}).get('pagination')
+        if spec is not None:
+            require(args.pick==sx.digest(json.dumps(plan,sort_keys=True).encode())[:20]
+                    and plan['source_sha256']==source_hash,'分页计划已变化。')
+        verify_trial(base,word_desktop.gate(docx),plan)
         require(audit_document(docx)['status']=='PASS' and sha(args.source)==source_hash,'原稿或审计结果有变化。')
         require(not report['toc'] or report['toc']['status']=='PASS','需先刷新并核对目录，禁止交付旧页码。')
         host=report['renderer'].startswith('host:')
         require(host==bool(args.host_pdf),'使用会话渲染时需对所选副本再次导出 PDF 并传入。内置渲染请勿附加 PDF。')
         if host:
             require(not args.host_pdf.samefile(folder/'preview.pdf'),'请重新渲染所选副本。')
-        rerun,_=review(docx,Path(td),args.host_pdf,args.renderer)
+        rerun,pages=review(docx,Path(td),args.host_pdf,args.renderer)
+        checked=pagination.check(sx.xml(base[PART]),spec,pages)
+        require(checked==report.get('pagination') and (not checked or checked['status']!='REVIEW_REQUIRED'),
+                '分页位置或页码未通过复核，请查看报告并重新试排。')
         require(rerun['page_text_sha256']==report.get('page_text_sha256',rerun['page_text_sha256']),
                 '复查时逐页文字已变化。')
         require(rerun['renderer']==report['renderer'] and rerun['pages']==report['pages']
@@ -342,13 +372,15 @@ def select(args,folder,source_hash,base,report):
     except (OSError,ValueError):
         warnings.append('已保存文档，复核记录或经验未保存。')
     return dict(status='SELECTED',output=str(out),warnings=warnings,preview=str(out.with_suffix('.pdf')) if args.preview else None,
-                selected=args.pick,evidence=rerun['evidence'],renderer=rerun['renderer'],agent_review=args.why,desktop_word='NOT_RUN',summary=summary(report))
+                selected=args.pick,pagination=checked,evidence=rerun['evidence'],renderer=rerun['renderer'],agent_review=args.why,desktop_word='NOT_RUN',summary=summary(report))
 
 
 def lesson_key(report):
     # Only parameter names, never text, model explanations, paths, school or offsets.
     ops=sorted({k for edit in report['plan']['edits'] for k in edit['set']})
     require(set(ops)<=set(FLAGS+('before','after','drop_break','cantSplit')),'未知操作。')
+    if report['plan'].get('pagination'):
+        ops.append('pagination')
     return ops or ['external_layout']
 
 
@@ -365,7 +397,7 @@ def examples(folder):
     if not folder or not folder.is_dir():
         return []
     counts=Counter()
-    allowed=set(FLAGS+('before','after','drop_break','cantSplit','external_layout'))
+    allowed=set(FLAGS+('before','after','drop_break','cantSplit','external_layout','pagination'))
     for p in sorted(folder.glob('layout-*.json'))[:500]:
         try:
             if p.is_symlink() or p.stat().st_size>1024:
@@ -407,11 +439,12 @@ def run(args):
     if args.plan:
         baseline=verify(case/'base',source_hash)
         plan=read(args.plan)
-        require(plan.get('source_sha256')==source_hash and set(plan)=={'source_sha256','reason','edits'}
+        require(plan.get('source_sha256')==source_hash and set(plan)-{'pagination'}=={'source_sha256','reason','edits'}
+                and ('pagination' not in plan or isinstance(plan['pagination'],dict))
                 and isinstance(plan['reason'],str) and plan['reason'].strip(),'试排需绑定原稿并说明观察和假设。')
         if args.candidate:
             require(args.candidate.suffix.lower()=='.docx','只接受 DOCX 候选副本。')
-            require(plan['edits']==[],'外部候选不得混入第二组操作。')
+            require('pagination' not in plan and plan['edits']==[],'外部候选不得混入第二组操作。')
         candidate_hash=sha(args.candidate) if args.candidate else ''
         name=sx.digest(json.dumps(plan,sort_keys=True).encode()+candidate_hash.encode())[:20]
     case.mkdir(parents=True,exist_ok=True)
@@ -431,17 +464,16 @@ def run(args):
                 shutil.copyfile(args.candidate,path)
                 require(sha(path)==candidate_hash,'候选已变化。')
             elif plan:
-                doc=sx.xml(base[PART])
-                actions(doc,plan['edits'])
+                data=planned_document(base,plan)
                 with ZipFile(path,'x',ZIP_DEFLATED) as z:
                     for key,raw in base.items():
-                        z.writestr(key,sx.serial(doc) if key==PART else raw)
+                        z.writestr(key,data if key==PART else raw)
             else:
                 shutil.copyfile(src,path)
                 require(sha(path)==source_hash,'基线文件发生变化。')
             candidate=sx.package(path)
-            compare(base,candidate)
-            require(not plan or candidate[PART]!=base[PART],'候选没有变化。')
+            verify_trial(base,candidate,plan)
+            require(not plan or 'pagination' in plan or candidate[PART]!=base[PART],'候选没有变化。')
             if args.host_pdf or args.prepare or (baseline and baseline['renderer'].startswith('host:')) or not align.office_command():
                 if baseline:
                     require(baseline['renderer'].startswith('host:'),'请用同一渲染器重新建立基线。')
@@ -449,9 +481,10 @@ def run(args):
                 if pending:
                     return pending
             result,pages=review(path,stage,args.host_pdf,args.renderer)
-            if args.host_pdf and baseline:
+            if args.host_pdf and baseline and candidate[PART]!=base[PART]:
                 require(result['pdf_sha256']!=baseline['pdf_sha256'],'候选 PDF 与基线完全相同，无法确认变更。')
             blocks=inventory(sx.xml(candidate[PART]),pages)
+            result['pagination']=pagination.check(sx.xml(base[PART]),(plan or {}).get('pagination'),pages)
             result.update(schema=SCHEMA,source_sha256=source_hash,plan=plan,signals=signals(blocks),
                           images=page_images(stage/'preview.pdf',stage,len(pages)))
             if not plan:
@@ -469,6 +502,6 @@ def run(args):
     return dict(status='REVIEW_REQUIRED',id=name,renderer=result['renderer'],
                 evidence=result.get('evidence','LOCAL_RENDER'),summary=summary(result),baseline=result.get('baseline'),
                 folder=str(folder),preview=str(folder/'preview.pdf'),report=str(folder/'review.json'),
-                signals=result.get('signals',[]),previous_examples=examples(args.lessons),
+                pagination=result.get('pagination'),signals=result.get('signals',[]),previous_examples=examples(args.lessons),
                 blocks=str(case/'base'/'blocks.json'),source_sha256=source_hash,
-                next_action='请对照 PDF、原文和模板，自主决定试排、改用其他候选或保留基线。')
+                next_action='先按用户要求、模板和文稿体裁判断摘要、正文等分页边界，参见 docs/REFORMAT.md 的 pagination。再看实际页面决定试排或保留基线。')
