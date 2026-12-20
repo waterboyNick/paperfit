@@ -116,3 +116,52 @@ class Pagination(TestCase):
         notes=pg.hints(blocks)
         self.assertEqual(notes[-1]['shared_page'],1)
         self.assertEqual(sx.package(self.source),self.base)
+
+    def test_same_page_plan_is_not_its_own_justification(self):
+        self.pages=[[loop.align.key(v) for v in sum(self.pages,[])]]
+        baseline=self.invoke()
+        self.assertEqual(baseline['pagination']['compare_blocks'],[4])
+        plan=decision(b='same_page')
+        shared=self.trial(plan)
+        self.assertEqual(shared['pagination']['plan_check'],'PASS')
+        self.assertEqual(shared['pagination']['status'],'COMPARE_REQUIRED')
+        plan['boundaries'].pop()
+        self.assertEqual(self.trial(plan)['pagination']['status'],'COMPARE_REQUIRED')
+        for name in ['base',shared['id']]:
+            with self.assertRaisesRegex(ValueError,'compare'):
+                self.invoke('--pick',name,'--why','later break','--out',self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_explicit_preference_must_cover_this_boundary(self):
+        self.pages=[[loop.align.key(v) for v in sum(self.pages,[])]]
+        self.invoke()
+        plan=decision(b='flow',basis='user')
+        plan['boundaries'][0]['source_excerpt']='Group both summaries.'
+        self.assertEqual(self.trial(plan)['pagination']['status'],'COMPARE_REQUIRED')
+        plan['boundaries'][1]['source_excerpt']='Continue directly into the first chapter.'
+        chosen=self.trial(plan)
+        self.assertEqual(chosen['pagination']['status'],'AGENT_CITED')
+        self.invoke('--pick',chosen['id'],'--why','explicit preference','--out',self.out)
+        self.assertEqual(sx.package(self.out),self.base)
+        plan['basis']='convention'
+        with self.assertRaises(ValueError):
+            self.trial(plan)
+
+    def test_choice_with_verified_alternative(self):
+        separate=[[loop.align.key(v) for v in page] for page in self.pages]
+        self.pages=[sum(separate,[])]
+        self.invoke()
+        combined=self.trial(decision(b='same_page'))
+        self.pages=separate
+        alt=self.trial(decision(b='new_page'))
+        self.pages=[sum(separate,[])]
+        args=['--pick',combined['id'],'--why','prefer continuous for this genre','--out',self.out,'--compare']
+        with self.assertRaises(ValueError):
+            self.invoke(*args,combined['id'])
+        with patch.object(loop.align,'pdf_pages',return_value=self.pages):
+            with self.assertRaises(ValueError):
+                self.invoke(*args,alt['id'])
+        with patch.object(loop.align,'pdf_pages',return_value=separate):
+            result=self.invoke(*args,alt['id'])
+        self.assertEqual(result['pagination']['status'],'AGENT_COMPARED')
+        self.assertEqual(result['pagination']['alternative'],alt['id'])

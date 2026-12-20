@@ -32,6 +32,7 @@ def register(sub):
     p.add_argument('--renderer',help='会话实际使用的渲染器名称')
     p.add_argument('--candidate',type=Path)
     p.add_argument('--why')
+    p.add_argument('--compare',help='保留摘要与正文同页时，提供已实际试排的正文另起页候选 ID')
     p.add_argument('--lessons',type=Path,help='可选的项目内匿名排版经验目录')
     p.add_argument('--out',type=Path)
     p.add_argument('--preview',action='store_true')
@@ -323,6 +324,36 @@ def summary(report):
                 chars=sum(p['chars'] for p in report['pages']))
 
 
+def assess(base, spec, pages):
+    doc=sx.xml(base[PART])
+    return pagination.review_choice(doc,spec,pages,inventory(doc,pages))
+
+
+def compare_choice(args,base,source_hash,renderer,checked):
+    if not checked or checked['status']!='COMPARE_REQUIRED':
+        return checked
+    other=args.compare
+    require(other and re.fullmatch(r'[0-9a-f]{20}',other) and other!=args.pick,
+            '缺少同一边界的明确依据。先试排正文另起页，若仍保留同页，用 --compare 指定对照并说明理由。')
+    folder=args.case/other
+    report=verify(folder,source_hash)
+    plan=report['plan']
+    require(plan and plan.get('pagination') and plan.get('source_sha256')==source_hash
+            and sx.digest(json.dumps(plan,sort_keys=True).encode())[:20]==other
+            and report['renderer']==renderer and report['audit']['status']=='PASS'
+            and (not report['toc'] or report['toc']['status']=='PASS'),
+            '须用同一文档、同一渲染环境且审计通过的分页方案进行对照。')
+    verify_trial(base,word_desktop.gate(folder/'copy.docx'),plan)
+    pages=align.pdf_pages(folder/'preview.pdf')
+    alt=assess(base,plan['pagination'],pages)
+    require(alt==report['pagination'] and alt['status']=='PASS'
+            and set(checked['compare_blocks'])<={row['id'] for row in alt['boundaries']
+                if row['status']=='PASS' and row['start'] in ('new_page','roman_restart')
+                and row['previous_page'] and row['page']>row['previous_page']},
+            '对照稿未在相同边界实现另起页。')
+    return dict(checked,status='AGENT_COMPARED',alternative=other)
+
+
 def select(args,folder,source_hash,base,report):
     from .cli import audit_document
     from .delivery import destination
@@ -348,9 +379,10 @@ def select(args,folder,source_hash,base,report):
         if host:
             require(not args.host_pdf.samefile(folder/'preview.pdf'),'请重新渲染所选副本。')
         rerun,pages=review(docx,Path(td),args.host_pdf,args.renderer)
-        checked=pagination.check(sx.xml(base[PART]),spec,pages)
+        checked=assess(base,spec,pages)
         require(checked==report.get('pagination') and (not checked or checked['status']!='REVIEW_REQUIRED'),
                 '分页位置或页码未通过复核，请查看报告并重新试排。')
+        checked=compare_choice(args,base,source_hash,rerun['renderer'],checked)
         require(rerun['page_text_sha256']==report.get('page_text_sha256',rerun['page_text_sha256']),
                 '复查时逐页文字已变化。')
         require(rerun['renderer']==report['renderer'] and rerun['pages']==report['pages']
@@ -366,7 +398,7 @@ def select(args,folder,source_hash,base,report):
             raise
     warnings=[]
     try:
-        write(folder/('selection-'+uuid4().hex+'.json'),dict(id=args.pick,why=args.why,summary=summary(report)))
+        write(folder/('selection-'+uuid4().hex+'.json'),dict(id=args.pick,why=args.why,summary=summary(report),pagination=checked))
         if args.lessons and report['plan']:
             record_lesson(args.lessons,report)
     except (OSError,ValueError):
@@ -428,7 +460,7 @@ def run(args):
             '会话 PDF 和渲染器名称需一同提供。')
     require(not (args.prepare and args.pick),'选用时不能指定 --prepare。')
     require(not args.candidate or args.plan,'外部候选也需要写明试排依据。')
-    require(args.pick or not (args.why or args.out or args.preview),'仅选用时可指定交付选项。')
+    require(args.pick or not (args.why or args.out or args.preview or args.compare),'仅选用时可指定交付选项。')
     if args.pick is not None:
         require(re.fullmatch(r'base|[0-9a-f]{20}',args.pick),'候选标识无效。')
         folder=case/args.pick
@@ -484,7 +516,7 @@ def run(args):
             if args.host_pdf and baseline and candidate[PART]!=base[PART]:
                 require(result['pdf_sha256']!=baseline['pdf_sha256'],'候选 PDF 与基线完全相同，无法确认变更。')
             blocks=inventory(sx.xml(candidate[PART]),pages)
-            result['pagination']=pagination.check(sx.xml(base[PART]),(plan or {}).get('pagination'),pages)
+            result['pagination']=assess(base,(plan or {}).get('pagination'),pages)
             result.update(schema=SCHEMA,source_sha256=source_hash,plan=plan,signals=signals(blocks),
                           images=page_images(stage/'preview.pdf',stage,len(pages)))
             if not plan:
@@ -504,4 +536,7 @@ def run(args):
                 folder=str(folder),preview=str(folder/'preview.pdf'),report=str(folder/'review.json'),
                 pagination=result.get('pagination'),signals=result.get('signals',[]),previous_examples=examples(args.lessons),
                 blocks=str(case/'base'/'blocks.json'),source_sha256=source_hash,
-                next_action='先按用户要求、模板和文稿体裁判断摘要、正文等分页边界，参见 docs/REFORMAT.md 的 pagination。再看实际页面决定试排或保留基线。')
+                next_action=('摘要与后文同页。后续章节的分页不能证明此处应同页。先试排 compare_blocks 处另起页，'
+                             '普通课程论文优先正文独立起页。若用户或模板明确要求连排，在对应边界提供 source_excerpt。'
+                             if (result.get('pagination') or {}).get('status')=='COMPARE_REQUIRED' else
+                             '按用户要求、模板和文稿体裁复核分页，参见 docs/REFORMAT.md 的 pagination。'))

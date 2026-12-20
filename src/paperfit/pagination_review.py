@@ -37,9 +37,12 @@ def boundaries(doc, spec):
     last = -1
     restarts = 0
     for item in items:
-        require(isinstance(item,dict) and set(item)=={'id','role','start'}
+        require(isinstance(item,dict) and set(item)-{'source_excerpt'}=={'id','role','start'}
                 and isinstance(item['role'],str) and item['role'].strip()
                 and item['start'] in STARTS, '缺少角色或分页方式无效。')
+        if 'source_excerpt' in item:
+            require(spec['basis'] in ('user','template') and isinstance(item['source_excerpt'],str)
+                    and item['source_excerpt'].strip(), '只有用户或模板明确要求时才能记录该边界原文。')
         i = item['id']
         require(type(i) is int and last < i < len(blocks) and blocks[i].tag==q('p')
                 and sx.txt(blocks[i]).strip(), '按基线顺序指定不重复的非空段落。')
@@ -156,3 +159,28 @@ def check(doc, spec, pages):
     return dict(genre=spec['genre'],basis=spec['basis'],boundaries=rows,
                 status='REVIEW_REQUIRED' if any(r['status'] in ('REVIEW_REQUIRED','MISMATCH') for r in rows)
                 else 'OBSERVED' if all(r['status']=='OBSERVED' for r in rows) else 'PASS')
+
+
+def review_choice(doc, spec, pages, blocks):
+    """Verify the selected mechanics separately from support for a shared page.
+
+    Look at the original block IDs in the rendered trial, even when the agent
+    leaves the boundary out of its plan or removes unrelated blank paragraphs.
+    """
+    result = check(doc,spec,pages)
+    # In multilingual front matter an unfamiliar second abstract title may
+    # itself have a heading style. Earlier transitions remain visual hints.
+    terminal = hints(blocks)[-1:]
+    shared = [note for note in terminal if note['shared_page'] is not None]
+    if not shared:
+        return result
+    if result is None:
+        result = dict(status='OBSERVED',boundaries=[])
+    if result['status']=='REVIEW_REQUIRED':
+        return result
+    supplied = {row['id'] for row in result['boundaries']
+                if row.get('source_excerpt') and row['start'] in ('same_page','flow')}
+    missing = sorted({note['following'] for note in shared}-supplied)
+    result.update(plan_check=result['status'], shared=shared, compare_blocks=missing,
+                  status='COMPARE_REQUIRED' if missing else 'AGENT_CITED')
+    return result
