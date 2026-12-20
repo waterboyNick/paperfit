@@ -26,6 +26,10 @@ def register(sub):
     mode=p.add_mutually_exclusive_group()
     mode.add_argument('--plan',type=Path)
     mode.add_argument('--pick')
+    rendering=p.add_mutually_exclusive_group()
+    rendering.add_argument('--prepare',action='store_true',help='准备交给会话内本地渲染器的副本')
+    rendering.add_argument('--host-pdf',type=Path,help='会话对当前副本生成的本地 PDF')
+    p.add_argument('--renderer',help='会话实际使用的渲染器名称')
     p.add_argument('--candidate',type=Path)
     p.add_argument('--why')
     p.add_argument('--lessons',type=Path,help='可选的项目内匿名排版经验目录')
@@ -207,14 +211,68 @@ def page_images(pdf,folder,count):
     return sorted(p.name for p in folder.glob('page-*.png'))
 
 
-def review(path,folder):
+def checked_audit(path):
     from .cli import audit_document
     word_desktop.gate(path)
     audit=audit_document(path)
     require(audit['status']=='PASS','请先解决结构或引用问题，再进行视觉试排。')
-    with runtime.staging(folder) as temp:
-        pdf,pages=align.render(path,temp)
-        shutil.copyfile(pdf,folder/'preview.pdf')
+    return audit
+
+
+def prepare(stage,request,source_hash,plan,candidate,importing):
+    # DOCX ZIP timestamps can change across runs. Check the regenerated parts
+    # against the exact bytes handed to the host, then use that frozen copy.
+    frozen=request/'copy.docx'
+    if not request.exists():
+        require(not importing,'请先准备副本，再由会话渲染该副本。')
+        audit=checked_audit(stage/'copy.docx')
+        request.parent.mkdir(exist_ok=True)
+        write(stage/'request.json',dict(source_sha256=source_hash,plan=plan,
+              docx_sha256=sha(stage/'copy.docx'),audit=audit))
+        stage.rename(request)
+    info=read(request/'request.json')
+    require(info['source_sha256']==source_hash and info['plan']==plan and
+            sha(frozen)==info['docx_sha256'] and sx.package(frozen)==candidate,
+            '试排副本或原稿已变化，请新建试排目录。')
+    if importing:
+        shutil.copyfile(frozen,stage/'copy.docx')
+        require(sha(stage/'copy.docx')==info['docx_sha256'],'待渲染副本已变化。')
+        return
+    return dict(status='REVIEW_REQUIRED',visual='NOT_RUN',id=request.name,
+                source_sha256=source_hash,docx_sha256=info['docx_sha256'],render_input=str(frozen),
+                next_action='若会话可在本地导出 PDF，请渲染 render_input，原命令去掉 --prepare 并加 --host-pdf 文件 --renderer 名称。否则保留副本并说明未试排。')
+
+
+def host_pages(path,pdf,preview):
+    require(pdf.is_file() and pdf.suffix.lower()=='.pdf' and pdf.stat().st_size<=200_000_000,
+            '需要本地渲染的 PDF。')
+    shutil.copyfile(pdf,preview)
+    with preview.open('rb') as f:
+        require(f.read(5)==b'%PDF-','无效的会话 PDF。')
+    pages=align.pdf_pages(preview)
+    # Reject obvious mix-ups, not proof of which program produced the PDF.
+    body=sx.xml(sx.package(path)[PART]).find(q('body'))
+    chunks=set()
+    for block in body:
+        text=align.key(sx.txt(block))
+        chunks.update(text[i:i+10] for i in range(0,len(text)-7,10))
+    visible=align.key(''.join(''.join(page) for page in pages))
+    require(chunks and sum(chunk in visible for chunk in chunks)>=.7*len(chunks),
+            'PDF 可核对文字不足或与副本不符，请核对渲染来源。')
+    return pages
+
+
+def review(path,folder,host_pdf=None,renderer=None):
+    audit=checked_audit(path)
+    preview=folder/'preview.pdf'
+    if host_pdf:
+        pages=host_pages(path,host_pdf,preview)
+        engine='host:'+renderer
+    else:
+        with runtime.staging(folder) as temp:
+            pdf,pages=align.render(path,temp)
+            shutil.copyfile(pdf,preview)
+        engine=str(align.office_command())
     doc=Document(path)
     toc=None
     if align.rows(doc):
@@ -226,7 +284,8 @@ def review(path,folder):
         toc=dict(status='REVIEW_REQUIRED',message='目录域尚未核实。')
     return dict(audit=audit,toc=toc,pages=observe(pages),
                 docx_sha256=sha(path),pdf_sha256=sha(folder/'preview.pdf'),
-                renderer=str(align.office_command())),pages
+                renderer=engine,evidence='HOST_PDF' if host_pdf else 'LOCAL_RENDER',
+                page_text_sha256=sx.digest(json.dumps(pages,ensure_ascii=False).encode())),pages
 
 
 def verify(folder,source_hash):
@@ -257,7 +316,13 @@ def select(args,folder,source_hash,base,report):
         compare(base,word_desktop.gate(docx))
         require(audit_document(docx)['status']=='PASS' and sha(args.source)==source_hash,'原稿或审计结果有变化。')
         require(not report['toc'] or report['toc']['status']=='PASS','需先刷新并核对目录，禁止交付旧页码。')
-        rerun,_=review(docx,Path(td))
+        host=report['renderer'].startswith('host:')
+        require(host==bool(args.host_pdf),'使用会话渲染时需对所选副本再次导出 PDF 并传入。内置渲染请勿附加 PDF。')
+        if host:
+            require(not args.host_pdf.samefile(folder/'preview.pdf'),'请重新渲染所选副本。')
+        rerun,_=review(docx,Path(td),args.host_pdf,args.renderer)
+        require(rerun['page_text_sha256']==report.get('page_text_sha256',rerun['page_text_sha256']),
+                '复查时逐页文字已变化。')
         require(rerun['renderer']==report['renderer'] and rerun['pages']==report['pages']
                 and rerun['toc']==report['toc'],'重渲染结果已变化，请重新核对排版。')
         require(not rerun['toc'] or rerun['toc']['status']=='PASS','目录复查未通过。')
@@ -277,7 +342,7 @@ def select(args,folder,source_hash,base,report):
     except (OSError,ValueError):
         warnings.append('已保存文档，复核记录或经验未保存。')
     return dict(status='SELECTED',output=str(out),warnings=warnings,preview=str(out.with_suffix('.pdf')) if args.preview else None,
-                selected=args.pick,agent_review=args.why,desktop_word='NOT_RUN',summary=summary(report))
+                selected=args.pick,evidence=rerun['evidence'],renderer=rerun['renderer'],agent_review=args.why,desktop_word='NOT_RUN',summary=summary(report))
 
 
 def lesson_key(report):
@@ -326,8 +391,10 @@ def run(args):
     require(sha(src)==source_hash,'原文件已变化。')
     rf.require_editable(base)
     case=args.case.resolve()
-    if not align.office_command():
-        return dict(status='REVIEW_REQUIRED',visual='NOT_RUN',reason='缺少离线渲染器，保留原排版副本。')
+    require(bool(args.host_pdf)==bool(args.renderer) and
+            (not args.renderer or (args.renderer.strip() and len(args.renderer)<=120)),
+            '会话 PDF 和渲染器名称需一同提供。')
+    require(not (args.prepare and args.pick),'选用时不能指定 --prepare。')
     require(not args.candidate or args.plan,'外部候选也需要写明试排依据。')
     require(args.pick or not (args.why or args.out or args.preview),'仅选用时可指定交付选项。')
     if args.pick is not None:
@@ -351,6 +418,9 @@ def run(args):
     folder=case/name
     if folder.exists():
         result=verify(folder,source_hash)
+        if args.host_pdf:
+            require(result['renderer']=='host:'+args.renderer and result['pdf_sha256']==sha(args.host_pdf),
+                    '已有不同的试排结果，请换新目录。')
         require(result.get('plan')==plan,'此试排目录已被占用。')
     else:
         with runtime.staging(case) as td:
@@ -372,7 +442,15 @@ def run(args):
             candidate=sx.package(path)
             compare(base,candidate)
             require(not plan or candidate[PART]!=base[PART],'候选没有变化。')
-            result,pages=review(path,stage)
+            if args.host_pdf or args.prepare or (baseline and baseline['renderer'].startswith('host:')) or not align.office_command():
+                if baseline:
+                    require(baseline['renderer'].startswith('host:'),'请用同一渲染器重新建立基线。')
+                pending=prepare(stage,case/'requests'/name,source_hash,plan,candidate,bool(args.host_pdf))
+                if pending:
+                    return pending
+            result,pages=review(path,stage,args.host_pdf,args.renderer)
+            if args.host_pdf and baseline:
+                require(result['pdf_sha256']!=baseline['pdf_sha256'],'候选 PDF 与基线完全相同，无法确认变更。')
             blocks=inventory(sx.xml(candidate[PART]),pages)
             result.update(schema=SCHEMA,source_sha256=source_hash,plan=plan,signals=signals(blocks),
                           images=page_images(stage/'preview.pdf',stage,len(pages)))
@@ -388,7 +466,8 @@ def run(args):
             write(stage/'review.json',result)
             require(sha(src)==source_hash,'原文件已变化。')
             stage.rename(folder)
-    return dict(status='REVIEW_REQUIRED',id=name,summary=summary(result),baseline=result.get('baseline'),
+    return dict(status='REVIEW_REQUIRED',id=name,renderer=result['renderer'],
+                evidence=result.get('evidence','LOCAL_RENDER'),summary=summary(result),baseline=result.get('baseline'),
                 folder=str(folder),preview=str(folder/'preview.pdf'),report=str(folder/'review.json'),
                 signals=result.get('signals',[]),previous_examples=examples(args.lessons),
                 blocks=str(case/'base'/'blocks.json'),source_sha256=source_hash,

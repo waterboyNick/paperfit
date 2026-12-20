@@ -42,7 +42,9 @@ description: 在具备本地终端和文件访问能力的 Agent 中生成可编
 
 ### 交付前的自主试排
 
-把第一次成功排出的副本当作可回退的基线。有离线渲染条件时，主动用 `layout 已排版.docx --case 本次新目录` 读取真实页面、块号和疑点。读 docs/REFORMAT.md 的“自主试排”一节。不要把第一份副本直接当作最终验收。无渲染条件、受保护内容或原稿待复核时，尊重原有检查边界，保留可用副本，说明实际覆盖范围。
+把第一次成功排出的副本当作可回退的基线。主动用 `layout 已排版.docx --case 本次新目录` 读取真实页面、块号和疑点。读 docs/REFORMAT.md 的“自主试排”一节。不要把第一份副本直接当作最终验收。无渲染条件、受保护内容或原稿待复核时，尊重原有检查边界，保留可用副本，说明实际覆盖范围。
+
+如果返回 render_input，优先用会话已有的本地渲染器将该副本导出为 PDF，原命令加 `--host-pdf 本轮.pdf --renderer 实际名称` 回传。基线和每个候选都要单独渲染。选用时用同一渲染器再次导出所选目录里的 copy.docx，给 --pick 也附上新 PDF 和名称。只看到图片时可人工看图，不宣称已完成工具试排。无需用户安装软件或调整权限。
 
 结合用户意图和模板，自己判断哪些现象需要改。看整页及相邻页面，不能只看提示、页数或统计值。若发现问题，提出有依据的假设，试做可逆改动，比较渲染结果与原稿，发现副作用就换假设或回退。可通过 --candidate 验证自己制作的版面副本。不要为单个文稿修改 PaperFit 源码或全局设置。正常分节和封面留白应保留。不重复无变化的试验。没有更好的候选就选 base。使用 --pick 和 --why 记录实际核对结果并交付新文件。仅在用户工作区允许保留本地经验时，用 --lessons 记录不含文稿内容的统计，旧经验只能作为线索。
 - 收到参考 Word 时，优先运行 `paperfit template diagnose "参考.docx"`。读取 full_thesis、sections、body_candidates 与 recommended_next_step；PASS 仅指诊断执行完毕。完整建议映射通过时进入原有三节审阅；其他结构根据真实内容与用户意图选择代表节，必要时用 `paperfit template body-inspect "参考.docx" --section N` 检查普通段落，核对 role_samples 与原件哈希，确认后设置 APPROVED，再用 `paperfit template learn "参考.docx" --name NAME --review REVIEW.json`。手工角色映射只批准确实核对的样本，不能伪造用户确认；若仅能学习正文，必须说明封面与页码未迁移。诊断不保存模板；review 中的文字预览仅留本地。详见 docs/TEMPLATE_DIAGNOSIS.md。

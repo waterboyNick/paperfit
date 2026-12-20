@@ -121,3 +121,54 @@ class Loop(TestCase):
                 self.trial([dict(ids=[idx],set={key:v})])
         with self.assertRaises(ValueError):
             self.pick('../base')
+
+    @patch.object(loop.align,'office_command',return_value=None)
+    def test_host_pdf_roundtrip(self,_):
+        pending=self.invoke()
+        self.assertEqual(pending['visual'],'NOT_RUN')
+        self.assertEqual(Path(pending['render_input']).read_bytes(),self.original)
+        pdf=self.root/'session.pdf'
+        pdf.write_bytes(b'%PDF-base')
+        opts=['--host-pdf',pdf,'--renderer','session']
+        with patch.object(loop.align,'pdf_pages',return_value=self.lines):
+            self.assertEqual(self.invoke(*opts)['evidence'],'HOST_PDF')
+            candidate=self.trial([dict(ids=[1],set={'drop_break':True})])
+            with self.assertRaises(ValueError):
+                self.invoke('--plan',self.plan,*opts)
+            pdf.write_bytes(b'%PDF-trial')
+            opts[-1]='other'
+            with self.assertRaises(ValueError):
+                self.invoke('--plan',self.plan,*opts)
+            opts[-1]='session'
+            result=self.invoke('--plan',self.plan,*opts)
+            self.assertEqual(result['id'],candidate['id'])
+            with self.assertRaises(ValueError):
+                self.pick(result['id'])
+            with self.assertRaises(ValueError):
+                self.pick(result['id'],'--host-pdf',result['preview'],'--renderer','session')
+            pdf.write_bytes(b'%PDF-fresh')
+            with patch.object(loop.align,'pdf_pages',return_value=[sum(self.lines,[])]):
+                with self.assertRaises(ValueError):
+                    self.pick(result['id'],*opts)
+            self.assertFalse(self.out.exists())
+            chosen=self.pick(result['id'],*opts)
+            self.assertEqual(chosen['evidence'],'HOST_PDF')
+            self.assertEqual(chosen['desktop_word'],'NOT_RUN')
+            self.assertEqual(self.out.read_bytes(),Path(candidate['render_input']).read_bytes())
+            self.assertEqual(self.out.with_suffix('.pdf').read_bytes(),b'%PDF-trial')
+            loop.align.render.assert_not_called()
+
+    def test_host_requires_bound_request_and_matching_text(self):
+        pdf=self.root/'session.pdf'
+        pdf.write_bytes(b'%PDF-test')
+        opts=['--host-pdf',pdf,'--renderer','session']
+        with self.assertRaises(ValueError):
+            self.invoke(*opts)
+        pending=self.invoke('--prepare')
+        with patch.object(loop.align,'pdf_pages',return_value=[['different document']]):
+            with self.assertRaises(ValueError):
+                self.invoke(*opts)
+        Path(pending['render_input']).write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            self.invoke(*opts)
+        self.assertFalse((self.case/'base').exists())
