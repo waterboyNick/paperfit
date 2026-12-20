@@ -16,7 +16,7 @@ SCHEMA = 'paperfit-skill-install/1'
 DOCS = ('docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md','docs/TEMPLATE_DIAGNOSIS.md')
 MANAGED_FILES = {'SKILL.md','launch.py',*DOCS}
 # Keep these requirements aligned with pyproject.toml; pip resolves dependencies.
-TEXT_WHEELS = ('setuptools>=69','wheel','python-docx==1.2.0','lxml>=6,<7','Pillow>=11,<13')
+TEXT_WHEELS = ('setuptools>=69','wheel','python-docx==1.2.0','lxml>=6,<7','Pillow>=11,<13','pypdf>=6.1,<8')
 MATH_WHEEL = 'academic-mathtype-engine==1.1.0'
 
 
@@ -220,7 +220,10 @@ description: 使用本地 PaperFit 生成可编辑 Word、学习学校参考模�
 
 不要重复安装、改动全局 PATH、复制编码器源码或调用其他 Python。模板和设置通过本地 launcher 持久保存。只在用户授权的工作区读写。升级仅使用维护者批准的新版源码与显式维护流程，不能覆盖现有模板或自动升级。
 
-- 用户只交初稿说“帮我排版”就直接使用内置中文基础版 CN_REPORT，无需学校模板、附加设置或启动 Word。已有 DOCX 用 `reformat OLD.docx --builtin --out NEW.docx`，新文稿用 `build SOURCE.json --builtin --out NEW.docx`。保留原件，自动检查并交付新副本。标题或题注不明确时先用 inspect 结合原文判断，通过 --review 传入角色，保留无法判定的段落。用户提供模板、指定要求或明确要求沿用已保存的个人默认模板时，优先按该要求执行；指定模板失败不得静默改用基础版。用户没有要求时，不询问是否需要模板，也不默认复用上一次学校的样式。
+- 用户只交初稿说“帮我排版”时，运行 `format 稿件.docx` 自动另存为中文基础版，已有学校要求优先遵循。新建结构化文档用 `build SOURCE.json --builtin --out NEW.docx`。不让用户编写配置文件，不自动沿用上次学校的格式。已有稿件不需要打开 Word。
+- 先判断文稿用途。模板里的示例、教学说明、不同学位的条款可能冲突，结合用户要求与上下文识别适用范围。不要按学校名称或上次选择套用。短报告保留原结构，基础版识别为完整论文时自动分节。需要调整时读 docs/REFORMAT.md，借助 inspect 和 --review 自行调整论文结构、段落角色或单张表，勿让用户写配置。
+- 复核学校模板时，按 docs/THESIS.md 可用 appendix 及 numbering 独立决定附录、图、表、公式编号。对照证据复查 written.review_locations、content_review.agent_review_locations、声明差异和缺失字段。检查未自动覆盖的要求，不猜测适用学位，不代签或擅改声明。只把需要本人决定的事项交给用户。
+- 新排版稿由程序自动处理目录。用户反馈换电脑后页码有误或要更新旧版 PaperFit 稿件时，直接用 `check-toc 稿件.docx --out 新副本.docx` 另存并核对，无需用户启动 Word。有 PDF 需求时追加 `--preview`。仅查已有预览用 `check-toc 稿件.docx --pdf 稿件.pdf`。rendered_matched 是预览中核对正确的条数，cache_matched 是 Word 存储页码正确的条数。两者可能不同，勿把跨环境的缓存差异说成预览错页。发生章节增删或改名时，须重新生成目录。只报告本次实际检查的范围。
 - `doctor`：环境检查；需要公式时 `doctor --math`。先查实际能力，不能只看 PATH。
 - `template inspect REF.docx`：检查分节；`template learn REF.docx --name NAME [--section N]`：提取代表节；`template default NAME`：设置默认模板；`template list`：查看模板。
 - `build SOURCE.json --out NEW.docx [--template NAME]`：按 docs/INPUT.md 构造中间文稿，不改用户原文、不编造引文；毕业论文的封面、摘要、目录及分节见 docs/THESIS.md；收到参考 Word 先执行 `template diagnose` 判断支持范围。若不能完整学习，可核对代表节并用 `template body-inspect REFERENCE.docx --section N` 获取样本索引，经实际确认后 `template learn REFERENCE.docx --name NAME --review REVIEW.json`；参见 docs/TEMPLATE_DIAGNOSIS.md。若 thesis-inspect 返回 cover_table_review 对象，实际核对为双列字段表及几何后才设 approved=true，不复制旧标签和值。三节参考稿先使用 `template thesis-inspect` 保存本地检查 JSON，实际核对角色并确认后使用 `template thesis-learn REFERENCE.docx --name NAME --review REVIEW.json`；新稿继续用 --template 或默认模板，未学习角色如实提示。需要国标时提供真实文献元数据并选择 `--citation-style gbt7714-2015` 或 `gbt7714-2025`，按学校要求确认版本。目录 `UPDATE_REQUIRED` 必须告知用户。

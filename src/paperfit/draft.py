@@ -3,7 +3,7 @@ from copy import deepcopy
 import re
 from uuid import uuid4
 
-from . import style_extraction as sx, thesis_structure as ts, word_desktop
+from . import style_extraction as sx, thesis_structure as ts, word_desktop, crossref_gate
 from .auto_cover import KEYS
 
 q, check = sx.q, ts.check
@@ -179,6 +179,10 @@ def import_docx(path):
         parts = []
         end = 0
         for m in TOKEN.finditer(text):
+            if m[2]:
+                candidate=crossref_gate.OBJ_REF.match(text,m.start())
+                if candidate and crossref_gate._prose_quantity(text,candidate):
+                    continue
             if m.start()>end:
                 parts.append(text[end:m.start()])
             if m[1]:

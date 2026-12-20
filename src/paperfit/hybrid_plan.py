@@ -103,17 +103,22 @@ def infer(path,review):
             for key in ('hanging','hangingChars'):
                 ind.pop(key,None)
     policy=af.numbering_policy(ref,[(places[k],0,p) for k,p in nodes.items() if k.startswith('heading')])
+    article=article_title(ref,paragraphs,anchors)
+    if article:
+        idx,profile['roles']['title']=article
+        samples['title']=dict(location='d'+str(idx),section=section_for[paragraphs[idx]])
+    keyword_labels=keyword_samples(ref,paragraphs,anchors)
     stories=transfer.learn_stories(ref,body,styles,af.front_style)
     written.apply(requirements,profile,styles,geometry)
     pages={z:dict(format='upperRoman',start=1 if z=='abstract' else None) for z in ('abstract','abstract_en','toc')}
     pages.update(declaration=dict(format='none',start=None),cover=dict(format='none',start=None),body=dict(format='decimal',start=1))
-    plan=dict(schema=tp.SCHEMA_V2,source_sha256=sha,styles=styles,body_title=False,reference_new_page=False,
+    plan=dict(schema=tp.SCHEMA_V2,source_sha256=sha,styles=styles,body_title=bool(article),reference_new_page=False,
               geometry=geometry,structure=dict(page_numbers=pages,abstract_modes=dict(abstract='separate',abstract_en='separate'),
                                               heading_numbering=policy['scheme'],cover_table=None))
     tp.validate(plan)
     report=dict(unwrapped_controls=unwrapped,geometry_substitutions=substitutions,
                 scoped_rule_status='REVIEWED' if review['rows'] else 'NO_WRITTEN_RULES_REVIEW_REQUIRED',
-                samples=samples,sections=indices,structure=anchors,written=requirements,story_samples=stories,
+                samples=samples,keyword_labels=keyword_labels,sections=indices,structure=anchors,written=requirements,story_samples=stories,
                 heading_policy=policy,front_matter={},assembly='semantic_reconstruction',
                 fallback_roles=sorted((set(rl.ROLES)|set(styles))-samples.keys()-stories.keys()),
                 default_policy=['separate abstracts','front Roman','body decimal','reconstructed cover'])
@@ -136,3 +141,85 @@ def fill_cover(manuscript,values,report):
     cover['fields']=[fields[k] for k in ordered]
     return dict(filled=['title',*ordered]+[k for k in ('date','institution') if cover.get(k)],
                 images=0,pending_graphics=[],mode='semantic_fields',source_artwork='not_copied')
+
+
+def article_title(ref,paragraphs,anchors):
+    """Recognize an explicit title placeholder immediately before a body heading."""
+    import re
+    if 'heading1' not in anchors:
+        return None
+    start=int(anchors['heading1'][1:])
+    for i in range(start-1,max(-1,start-6),-1):
+        p=paragraphs[i]
+        if p.getparent() is not ref.doc.find(q('body')) or p.find('w:pPr/w:sectPr',sx.NS) is not None:
+            break
+        text=written.normalize(sx.txt(p))
+        if not text:
+            continue
+        if not re.fullmatch(r'(?:在?此处(?:填入|填写|写|输入)|请(?:填写|输入))?(?:论文|文章)(?:题目|标题|题名)[^。；!?]{0,32}',text):
+            break
+        props={k:v for k,v in written.properties(text)
+               if k in ('align','font_pt','bold','east_asia_font','latin_font')}
+        if not ('font_pt' in props or '居中' in text or text.startswith(('此处','在此处','请'))):
+            break
+        try:
+            item,_=rl.sample(ref,p,{},'title')
+            if props:
+                rl.apply_rule(item,dict(source='reference_instructions',values=props))
+        except ValueError:
+            break
+        return i,item
+    return None
+
+
+def keyword_samples(ref,paragraphs,anchors):
+    """Accept only bracketed bilingual labels near an actual abstract anchor."""
+    import re
+    styles={}
+    for role,anchor,pattern in [('keywords','abstract','关键词'),('keywords_en','abstract_en',r'key\s*words')]:
+        if anchor not in anchors:
+            continue
+        start=int(anchors[anchor][1:])
+        end=min([int(anchors[k][1:]) for k in ('abstract_en','toc','heading1')
+                 if k in anchors and int(anchors[k][1:])>start]+[start+30,len(paragraphs)])
+        for i in range(start+1,end):
+            p=paragraphs[i]
+            runs=[(j,sx.txt(r)) for j,r in enumerate(p.findall(q('r'))) if rl.simple_run(r)]
+            text=''.join(s for j,s in runs)
+            match=re.match(r'^\s*(【'+pattern+r'】|\['+pattern+r'\])\s*[:：]?',text,re.I)
+            if not match:
+                continue
+            offset=0
+            label=content=None
+            for j,t in runs:
+                if offset<match.end(1) and re.search(r'[A-Za-z\u4e00-\u9fff]',t) and label is None:
+                    label=j
+                if offset+len(t)>match.end() and re.search(r'[A-Za-z\u4e00-\u9fff]',t):
+                    content=j
+                    break
+                offset+=len(t)
+            if label is None or content is None:
+                continue
+            try:
+                a,b=[rl.sample(ref,p,dict(runs=[j]),'keywords')[0] for j in (label,content)]
+            except ValueError:
+                continue
+            styles[role]=dict(sample='d'+str(i),label=match[0].strip(),label_run=a['r'],content_run=b['r'])
+            break
+    return styles
+
+
+def apply_keywords(doc,samples):
+    for p in doc.paragraphs:
+        item=samples.get(p.style.style_id.removeprefix('PFPlan'))
+        if not item:
+            continue
+        check(len(p.runs)==2,'Unexpected generated keyword structure')
+        p.runs[0].text=item['label']+' '
+        for run,key in zip(p.runs,('label_run','content_run')):
+            props=run._r.get_or_add_rPr()
+            for name in sx.R_ORDER:
+                if name in item[key]:
+                    for old in props.findall(q(name)):
+                        props.remove(old)
+                    props.append(sx.elt(name,item[key][name]))

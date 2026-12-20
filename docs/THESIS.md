@@ -295,13 +295,34 @@ rows 完整替换本轮范围内的文字候选，包括 body 与 heading1 至 h
 
     paperfit requirements reference.docx --packet hybrid --assembly --previous reviewed.json
     paperfit requirements reference.docx --rules structured.json
-    paperfit auto-fit reference.docx draft.docx --rules structured.json --out output.docx --preview
+    paperfit format draft.docx --reference reference.docx --rules structured.json --out output.docx --preview
     paperfit audit-rules reference.docx output.docx --rules structured.json
 
 维护者在已配置的 dsh 环境可以用下列命令生成结构复核文件。
 
     python scripts/harness_extract.py reference.docx --assembly --previous reviewed.json --out structured.json
 
-结构复核文件在原 JSON 上增加 structure 对象，键为任务指定的角色，值为实际样本段落编号，如 {"name":"d5","advisor":"d7","abstract":"d23"}。仅允许主文档编号。按封面原有顺序填写字段。若原文缺少可用样本则省略。提取要求与生成整稿相互独立。加入 structure 后采用字段重建，按角色读取分节几何和可识别的文字样式，封面字段取自初稿或用户提供的值。封面使用居中排版，不复制原表格布局、内封、图形和签名。声明只使用稿件原文。未识别的版式会回退到默认值，见报告中的 fallback_roles 和 default_policy。页码默认前置页大写罗马数字、正文阿拉伯数字。需要高保真封面时继续用已有的严格封面路径，不要把图形授权混入字段重建。
+结构复核文件在原 JSON 上增加 structure 对象，键为任务指定的角色，值为实际样本段落编号，如 {"name":"d5","advisor":"d7","abstract":"d23"}。仅允许主文档编号。按封面原有顺序填写字段。若原文缺少可用样本则省略。提取要求与生成整稿相互独立。加入 structure 后采用字段重建，按角色读取分节几何和可识别的文字样式，封面字段取自初稿或用户提供的值。带学校模板的 format 优先按定位重建可识别的封面段落和表格。定位不足时采用通用封面并提示。内封、签名和模板里的示例个人资料不能自动移植。声明只使用稿件原文。未识别的版式会回退到默认值，见报告中的 fallback_roles 和 default_policy。页码默认前置页大写罗马数字、正文阿拉伯数字。格式要求、模板内的示例文字与正文内容分开处理。
 
-仅重排原稿中可识别的正文和标题样本可追加 --preserve，保持原稿结构，不能与预览或图形复用同用。XML 校验不能替代 Word 排版验收。
+如果用户允许复用学校标志，运行 `auto-inspect reference.docx --rules structured.json --graphics-dir 新目录`，逐一查看图片。只把核对过并获准本地复用的图形哈希作为 `--approved-image` 交给 format。校徽之外的示例、签名、个人照片和无关图形不要复用。旧的 auto-fit 字段重建路径不接收图形授权，除非显式使用 --rich。
+
+新入口会核对原稿、引用、附录、致谢和页码。默认用可用的离线渲染器分页两次。没有可用的渲染器时保留可编辑副本与目录域，按返回的 notes 提醒用户。--preview 另存离线 PDF。只对能查到证据的格式规则报告覆盖情况，NO_RULES 只表示没有可计分的规则。封面缺项及摘要、参考文献的篇幅提醒与排版结果分开报告。保守重排可使用 `auto-fit reference.docx draft.docx --preserve --out candidate.docx`，不能与预览或图形复用同用。
+
+### 裁决有歧义的规则与跨环境分页
+
+以本次初稿和模板为准，先读正文规范、上下文、批注和图表样例。遇到多种学位或示例冲突时，核实各自适用的范围。只把有依据的结论写入 hybrid 结构复核。普通情况不必增加可选项。
+
+- `appendix` 可用 `{"style":"decimal","evidence":"d25"}` 指定有原文支持的附录方式。可选 decimal、latin、chinese。选择 `{"style":"preserve"}` 保留原稿。表内引用、脚注引用或不明目标需确认，不拆开改。
+- `numbering` 按 figure、table、equation 独立处理。例 `{"figure":{"mode":"-","evidence":"d20"},"table":{"mode":".","evidence":"d22"},"equation":{"mode":"defer"}}`。证据编号应来自本次文档。图表还支持 global，即全文连续。defer 暂不施加按章规则，提示复核。
+- `content_review.checks` 是有证据位置的估算。把实际学位、专业与模板上下文对照，再解读数量和强制程度。agent_review_locations 仅列候选。按 part、paragraph 定位回原文。文献语种为估算，英文单词总数无法直接验证实词数。声明和授权书只对照，保留作者的原文。
+- 短数据表与表题尽量同页，长表允许跨页并重复表头。
+
+## 换电脑后的目录
+
+`format` 在基础版完整论文和学校模板版中逐条匹配目录与正文标题。核对文字、大纲级别和书签后，`toc_mode=NATIVE_WITH_LIVE_PAGES` 表示两种读取方式共用目录文字和页码。支持 w15 的阅读器可读取完整 Word TOC 域，其他兼容阅读器可直接计算指向标题的 PAGEREF 域。使用的是 OOXML 兼容标记，只切换外层域的起止标记。没有宏、后台进程或固定分页符。兼容模式只更新已有标题的页码，若在此模式中编辑、增删标题或另存后需重建目录，请使用原始排版稿重新排版。
+
+程序在可核对的文稿中请求打开时刷新。是否执行取决于软件和阅读模式。没有可用的预览工具时，页码结果留空并标为 UPDATE_REQUIRED，无法确认时勿承诺已刷新。静态预览器可能只显示上次保存的页码。需要固定版面时配套交付同一次排版的 PDF。
+
+- 用户说“这份排版稿换电脑后目录错了”，用 `check-toc 稿件.docx --out 新副本.docx`。需要配套 PDF 时加 `--preview`。本机重排、回填和再次核对均成功后才交付。保留原件，只处理能识别的 PaperFit 目录，不改变正文排版。
+- 已有同一次导出的 PDF 时用 `check-toc 稿件.docx --pdf 稿件.pdf`。只读核对不会启动 Office。rendered_matched 统计 PDF 目录与正文一致的条数，cache_matched 统计 DOCX 缓存与该正文一致的条数。matched 和 PASS 要求两者同时相符。换字体后预览正确但缓存落后时，可以为只显示缓存的阅读器生成新副本。
+- 仅页码变化时不要改写章节、插入人为分页或替换字体。Word 已修改过的目录、受保护文档和不能安全绑定的标题请保留原件，必要时在 Word 中更新整个目录。

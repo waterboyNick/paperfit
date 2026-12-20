@@ -250,6 +250,8 @@ def _safe_instruction(instruction):
         r'PAGE',
         r'(?:REF|PAGEREF) [A-Za-z_][A-Za-z0-9_]{0,79}(?: \\h)?',
         r'SEQ (?:Table|Figure|Equation)(?: \\\* ARABIC)?',
+        r'SEQ PFChapter (?:\\h|\\c \\\* ARABIC)',
+        r'SEQ (?:Table|Figure|Equation) \\r 1 \\\* ARABIC',
         r'TOC \\o "1-[1-4]" \\h \\z \\u',
     )
     if not any(re.fullmatch(p,instruction.strip(),re.I) for p in patterns):
