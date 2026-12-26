@@ -135,9 +135,9 @@ def build_document(source, out, *, template=None, builtin=False, builtin_templat
     spec.setdefault("schema_version", "2.0")
     spec.setdefault("profile", "CN_REPORT")
     selected_builtin = None
-    if builtin_template is not None:
+    if builtin_template is not None or builtin:
         from . import templates as template_catalog
-        selected = template_catalog.builtin_template(builtin_template)
+        selected = template_catalog.builtin_template(builtin_template or "cn-report")
         if template is not None:
             raise ValueError("内置模板与项目模板不能同时使用。")
         builtin = True
