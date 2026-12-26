@@ -76,6 +76,7 @@ class AgentRequest:
     reference_files: tuple[Path, ...] = ()
     language: str | None = None
     genre: str | None = None
+    builtin_template: str | None = None
     output: Mapping[str, Any] = field(default_factory=lambda: {"docx": True})
     constraints: Mapping[str, Any] = field(default_factory=lambda: {
         "preserve_content": True,
@@ -108,6 +109,7 @@ class AgentRequest:
             reference_files=_path_list(reference),
             language=value.get("language"),
             genre=value.get("genre"),
+            builtin_template=value.get("builtin_template", value.get("template")),
             output=dict(value.get("output") or {"docx": True}),
             constraints=dict(value.get("constraints") or {
                 "preserve_content": True,
@@ -124,6 +126,7 @@ class AgentRequest:
             "reference_files": [str(p) for p in self.reference_files],
             "language": self.language,
             "genre": self.genre,
+            "builtin_template": self.builtin_template,
             "output": dict(self.output),
             "constraints": dict(self.constraints),
             "metadata": dict(self.metadata),
@@ -417,11 +420,14 @@ def run_structured_job(request: AgentRequest | Mapping[str, Any], workspace: str
         job.save()
         return job.to_dict()
 
-    selected = templates.builtin_template(language=req.language, genre=req.genre)
+    selected = templates.builtin_template(req.builtin_template,
+                                          language=req.language, genre=req.genre)
     job.evidence.append({"kind": "template", "support": "FULL_TEMPLATE",
-                         "selection": "automatic", "template": selected["id"],
+                         "selection": "explicit" if req.builtin_template else "automatic",
+                         "template": selected["id"],
                          "template_name": selected["name"],
-                         "profile": selected["profile"]})
+                         "profile": selected["profile"],
+                         "contract": selected.get("contract")})
     job.transition(JobStatus.TEMPLATE_RESOLVED, next_action="plan_layout")
     job.transition(JobStatus.PLAN_READY, next_action="render_document")
 
@@ -442,7 +448,19 @@ def run_structured_job(request: AgentRequest | Mapping[str, Any], workspace: str
     job.add_tool_call("paperfit.document.render",
                       inputs={"template": selected["id"], "profile": selected["profile"]},
                       outputs={"status": result.get("status", "PASS"),
-                               "template": selected["id"]})
+                               "template": selected["id"],
+                               "contract": result.get("template_contract"),
+                               "equations": result.get("word", {}).get("equations", 0),
+                               "math_backend": result.get("word", {}).get("engine")})
+    equation_count = result.get("word", {}).get("equations", 0)
+    job.evidence.append({
+        "kind": "math",
+        "status": "PASS" if equation_count else "NOT_REQUESTED",
+        "equations": equation_count,
+        "engine": result.get("word", {}).get("engine"),
+        "message": ("已调用固定 academic-mathtype-engine 生成原生 MathType 对象。"
+                    if equation_count else "本次稿件没有公式块，因此未调用 MathType。"),
+    })
     job.transition(JobStatus.BUILT, next_action="audit_document")
 
     try:
