@@ -35,7 +35,7 @@ BUILTIN_CATALOG = (
         "profile": "CN_PAPER",
         "language": "zh-CN",
         "genre": "paper",
-        "description": "中文学术论文。去除课程作业字段，保留正文、中文摘要和学术论文结构。",
+        "description": "中文学术论文。去除课程作业字段，保留正文和学术论文结构，可保留中英文摘要。",
         "contract": {
             "cover": "academic_title",
             "abstracts": ["zh", "en"],
