@@ -13,6 +13,71 @@ from . import style_extraction
 SCHEMA = "paperfit-template/1"
 PLAN_SCHEMA = "paperfit-thesis-template/1"
 
+# First-class, content-free built-in templates. These entries resolve to
+# deterministic word_engine profiles and never write a user template file.
+BUILTIN_CATALOG = (
+    {
+        "id": "cn-report",
+        "name": "中文课程报告",
+        "profile": "CN_REPORT",
+        "language": "zh-CN",
+        "genre": "course_report",
+        "description": "中文课程论文、课程报告和一般研究报告。",
+    },
+    {
+        "id": "cn-paper",
+        "name": "中文学术论文",
+        "profile": "CN_PAPER",
+        "language": "zh-CN",
+        "genre": "paper",
+        "description": "中文学术论文和需要学术论文正文样式的新稿。",
+    },
+    {
+        "id": "en-paper",
+        "name": "English Academic Paper",
+        "profile": "EN_PAPER",
+        "language": "en",
+        "genre": "paper",
+        "description": "English academic papers and reports.",
+    },
+)
+
+_BUILTIN_ALIASES = {
+    "cn-report": "cn-report", "CN_REPORT": "cn-report", "中文课程报告": "cn-report",
+    "course-report": "cn-report", "course_report": "cn-report",
+    "cn-paper": "cn-paper", "CN_PAPER": "cn-paper", "中文学术论文": "cn-paper",
+    "en-paper": "en-paper", "EN_PAPER": "en-paper", "English Academic Paper": "en-paper",
+}
+
+def list_builtin_templates():
+    """Return the public built-in template catalog without touching user files."""
+    return [dict(item, status="BUILTIN", source="package") for item in BUILTIN_CATALOG]
+
+def builtin_template(name=None, *, language=None, genre=None):
+    """Resolve a built-in template by id, profile, display name, or intent.
+
+    Explicit names win. With no name, English selects the English paper profile,
+    Chinese paper/thesis selects the Chinese paper profile, and other requests
+    use the Chinese course-report default.
+    """
+    if name is not None:
+        key = str(name).strip()
+        key = _BUILTIN_ALIASES.get(key, key)
+        matches = [x for x in BUILTIN_CATALOG if x["id"] == key or x["profile"] == key]
+        if not matches:
+            raise ValueError("找不到内置模板：" + str(name))
+        return dict(matches[0], status="BUILTIN", source="package")
+    lang = str(language or "").lower().replace("_", "-")
+    g = str(genre or "").lower().replace("-", "_")
+    if lang.startswith("en"):
+        return builtin_template("en-paper")
+    if g in {"paper", "thesis", "academic_paper", "academic"}:
+        return builtin_template("cn-paper")
+    return builtin_template("cn-report")
+
+def builtin_profile(name=None, *, language=None, genre=None):
+    return builtin_template(name, language=language, genre=genre)["profile"]
+
 def home():
     return Path(os.environ.get("PAPERFIT_HOME", str(Path.home() / ".paperfit"))).expanduser().resolve()
 
@@ -77,6 +142,10 @@ def get(name, root=None):
     elif "thesis_plan" in item:
         raise ValueError("论文组装配置需要新版模板 schema。")
     return item
+
+def list_catalog(root=None):
+    """Return built-ins and project templates for Agent-facing discovery."""
+    return list_builtin_templates() + list_templates(root)
 
 def list_templates(root=None):
     folder = directory(root)

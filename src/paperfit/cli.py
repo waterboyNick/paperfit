@@ -28,7 +28,7 @@ def publish(staged, out):
         raise ValueError("输出文件已存在，请使用新文件名。")
     staged.replace(out)
 
-def build_document(source, out, *, template=None, builtin=False, metadata=None, csl=None, citation_style=None, root=None):
+def build_document(source, out, *, template=None, builtin=False, builtin_template=None, metadata=None, csl=None, citation_style=None, root=None):
     from . import bibliography, crossref_gate, released_math, style_extraction, templates, word_engine
     source = Path(source).expanduser().resolve()
     out = output_path(out)
@@ -37,6 +37,15 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
         raise ValueError("文稿输入必须是结构化 JSON 对象。")
     spec.setdefault("schema_version", "2.0")
     spec.setdefault("profile", "CN_REPORT")
+    selected_builtin = None
+    if builtin_template is not None:
+        from . import templates as template_catalog
+        selected = template_catalog.builtin_template(builtin_template)
+        if template is not None:
+            raise ValueError("内置模板与项目模板不能同时使用。")
+        builtin = True
+        selected_builtin = selected
+        spec["profile"] = selected["profile"]
     if citation_style is not None:
         if csl is not None:
             raise ValueError("请选择内置引文样式或自定义 CSL，不能同时使用。")
@@ -95,7 +104,11 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
                 staged = styled_thesis
         publish(staged, out)
     return {
-        "status": "PASS", "output": str(out), "template": name,
+        "status": "PASS", "output": str(out),
+        "template": selected_builtin["id"] if selected_builtin else name,
+        "template_name": selected_builtin["name"] if selected_builtin else name,
+        "template_kind": "builtin" if selected_builtin else ("learned" if name else "none"),
+        "word_profile": spec["profile"],
         "scope": "structured generation; learned template requires visual review",
         "word": {k:v for k,v in report.items() if k != "formula_manifest"},
         "layout": layout, "cross_reference_audit": gate,
@@ -235,10 +248,15 @@ def parser():
     group=b.add_mutually_exclusive_group()
     group.add_argument("--template")
     group.add_argument("--builtin",action="store_true")
+    b.add_argument("--builtin-template", choices=("cn-report", "cn-paper", "en-paper", "中文课程报告", "中文学术论文", "English Academic Paper"), help="选择内置模板目录中的模板")
     b.add_argument("--metadata",type=Path)
     styles=b.add_mutually_exclusive_group()
     styles.add_argument("--csl",type=Path)
     styles.add_argument("--citation-style",choices=("gbt7714-2015","gbt7714-2025"))
+    job=sub.add_parser("run",help="Agent-facing structured manuscript job")
+    job.add_argument("request",type=Path,help="Agent task request JSON")
+    job.add_argument("--workspace",required=True,type=Path)
+    job.add_argument("--out",type=Path)
     m=sub.add_parser("math")
     m.add_argument("source",type=Path)
     m.add_argument("--out",required=True,type=Path)
@@ -289,144 +307,105 @@ def parser():
     fit.add_argument("--rich",action="store_true",help="Use hybrid structure and reconstruct supported figures, notes and end matter")
     fit.add_argument("--preserve",action="store_true",help="Apply typography only, keeping existing structure and objects")
     fit.add_argument("--rules",type=Path)
-    fit.add_argument("--fields",type=Path)
-    fit.add_argument("--approved-image",action="append",default=[])
-    fit.add_argument("--out",required=True,type=Path)
-    fit.add_argument("--preview",action="store_true")
-    fit.add_argument("--sheet",type=Path)
-    al=sub.add_parser("align")
-    al.add_argument("reference",type=Path)
-    al.add_argument("source",type=Path)
-    al.add_argument("--out",required=True,type=Path)
-    al.add_argument("--numbering",choices=("keep","decimal3","decimal4","chinese4"),default="keep")
-    al.add_argument("--sheet",type=Path)
-    al.add_argument("--preview",action="store_true")
-    pages=sub.add_parser("check-toc",help="核对排版稿目录，可另存为适合本机分页的副本")
-    pages.add_argument("source",type=Path)
-    pages.add_argument("--preview",action="store_true",help="与 --out 同时使用，保留同次核对的 PDF")
-    other=pages.add_mutually_exclusive_group()
-    other.add_argument("--pdf",type=Path)
-    other.add_argument("--out",type=Path)
-    a=sub.add_parser("audit")
-    a.add_argument("source",type=Path)
-    return p
+  �_y����k�w��pace"]),
+        status=JobStatus(data["status"]),
+        artifacts=list(data.get("artifacts") or []),
+        evidence=list(data.get("evidence") or []),
+        warnings=list(data.get("warnings") or []),
+        questions=list(data.get("questions") or []),
+        next_action=data.get("next_action"),
+        tool_calls=list(data.get("tool_calls") or []),
+        error=data.get("error"),
+        created_at=data.get("created_at", _utc_now()),
+        updated_at=data.get("updated_at", _utc_now()),
+    )
+    if job.manifest_path != path:
+        raise ValueError("manifest path does not match workspace")
+    return job
 
-def main(argv=None):
-    # Keep JSON readable on Windows and with Agent stdout capture.
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream,"reconfigure"):
-            stream.reconfigure(encoding="utf-8",errors="backslashreplace")
-    a=parser().parse_args(argv)
+
+def run_structured_job(request: AgentRequest | Mapping[str, Any], workspace: str | Path,
+                       output: str | Path | None = None) -> dict[str, Any]:
+    """Run the first thin vertical slice for an Agent-produced manuscript JSON.
+
+    This deliberately handles only the no-reference, built-in-template path.  A
+    supplied reference is returned as ``REVIEW_REQUIRED`` so the Agent can call
+    template understanding before any document is generated.
+    """
+    from .cli import audit_document, build_document
+    from . import templates
+
+    req = request if isinstance(request, AgentRequest) else AgentRequest.from_dict(request)
+    job = create_job(req, workspace)
+
+    def blocked(code: str, message: str) -> dict[str, Any]:
+        job.error = {"code": code, "message": message}
+        job.transition(JobStatus.BLOCKED, reason=message, next_action=None)
+        job.save()
+        return job.to_dict()
+
+    if len(req.source_files) != 1:
+        return blocked("SOURCE_COUNT", "structured job requires exactly one manuscript JSON source")
+    source = req.source_files[0].expanduser().resolve()
+    if not source.exists() or not source.is_file():
+        return blocked("MISSING_SOURCE", f"manuscript source does not exist: {source}")
+    if source.suffix.lower() != ".json":
+        return blocked("UNSUPPORTED_MANUSCRIPT", "structured job requires a .json manuscript source")
+
+    job.transition(JobStatus.MANUSCRIPT_READY, next_action="resolve_template")
+    if req.reference_files:
+        job.questions.append("请先理解并确认外部模板，再执行文档生成。")
+        job.evidence.append({"kind": "template", "support": "REVIEW_REQUIRED",
+                             "reference_files": [str(p) for p in req.reference_files]})
+        job.transition(JobStatus.REVIEW_REQUIRED, next_action="inspect_template",
+                       reason="external reference requires template understanding")
+        job.save()
+        return job.to_dict()
+
+    selected = templates.builtin_template(language=req.language, genre=req.genre)
+    job.evidence.append({"kind": "template", "support": "FULL_TEMPLATE",
+                         "selection": "automatic", "template": selected["id"],
+                         "template_name": selected["name"],
+                         "profile": selected["profile"]})
+    job.transition(JobStatus.TEMPLATE_RESOLVED, next_action="plan_layout")
+    job.transition(JobStatus.PLAN_READY, next_action="render_document")
+
+    if output is None:
+        destination = job.workspace / "paperfit-output.docx"
+    else:
+        destination = Path(output).expanduser().resolve()
+    protected = {p.expanduser().resolve() for p in (*req.source_files, *req.reference_files)}
+    if destination in protected:
+        return blocked("OUTPUT_OVERWRITES_INPUT", "output cannot overwrite a source or reference file")
+    if destination.exists():
+        return blocked("OUTPUT_EXISTS", f"output already exists: {destination}")
+
     try:
-        if a.cmd=="format":
-            from . import delivery
-            result=delivery.run(a)
-        elif a.cmd=="layout":
-            from . import layout_loop
-            result=layout_loop.run(a)
-        elif a.cmd=="finish-copy":
-            from . import finish_copy
-            result=finish_copy.run(a)
-        elif a.cmd=="check-toc":
-            from .rich_fit import audit_toc
-            result=audit_toc(a.source,a.pdf,out=a.out,preview=a.preview)
-        elif a.cmd=="fidelity":
-            from . import fidelity
-            result=fidelity.score(a.reference,a.output,read_json(a.locations))
-        elif a.cmd in ("auto-fit","auto-inspect","requirements","audit-rules"):
-            from . import auto_fit
-            result=auto_fit.run(a)
-        elif a.cmd=="align":
-            from .align import align
-            result=align(a.reference,a.source,a.out,a.numbering,a.preview,a.sheet)
-        elif a.cmd=="doctor":
-            result=doctor(math=a.math,work_dir=a.workspace,output_dir=a.output_dir,template_dir=a.template_dir)
-        elif a.cmd=="self-test":
-            result=self_test(a.math)
-        elif a.cmd=="template":
-            from . import templates, style_extraction
-            if a.action=="learn":
-                if a.review:
-                    from . import template_diagnosis
-                    review=read_json(a.review)
-                    if a.section is not None and a.section!=review.get("section"):
-                        raise ValueError("分节参数与审阅映射不一致。")
-                    result=template_diagnosis.reviewed_body(a.reference,a.name,review)
-                else:
-                    result=templates.learn(a.reference,a.name,section_index=a.section)
-            elif a.action=="roles-inspect":
-                from . import role_learning
-                result=role_learning.inspect(a.reference)
-            elif a.action=="roles-learn":
-                from . import role_learning
-                result=role_learning.learn(a.reference,a.name,read_json(a.review))
-            elif a.action=="diagnose":
-                from . import template_diagnosis
-                result=template_diagnosis.diagnose(a.reference)
-            elif a.action=="body-inspect":
-                from . import template_diagnosis
-                result=template_diagnosis.body_inspect(a.reference,a.section)
-            elif a.action=="inspect":
-                result=style_extraction.inspect_sections(a.reference)
-            elif a.action=="thesis-inspect":
-                from . import thesis_layout
-                result=thesis_layout.inspect(a.reference)
-            elif a.action=="thesis-learn":
-                from . import thesis_layout
-                result=thesis_layout.learn(a.reference,a.name,read_json(a.review))
-            elif a.action=="thesis-plan-inspect":
-                from . import thesis_plan
-                result=thesis_plan.inspect(a.reference)
-            elif a.action=="thesis-plan":
-                from . import thesis_plan
-                result=thesis_plan.learn(a.reference,a.base,a.name,read_json(a.review))
-            elif a.action=="list":
-                result={"status":"PASS","templates":templates.list_templates(),"default":templates.default_name()}
-            elif a.action=="show":
-                result=templates.get(a.name)
-            else:
-                result={"status":"PASS","default":templates.set_default(a.name)}
-        elif a.cmd=="build":
-            result=build_document(a.source,a.out,template=a.template,builtin=a.builtin,metadata=a.metadata,csl=a.csl,citation_style=a.citation_style)
-        elif a.cmd in ("word-probe","word-finalize"):
-            from . import word_desktop
-            result=word_desktop.run("probe",workspace=a.workspace,confirm_idle=a.confirm_idle) if a.cmd=="word-probe" else word_desktop.run("edit" if a.check_edit else "finalize",source=a.source,out=a.out,confirm_idle=a.confirm_idle)
-        elif a.cmd=="math":
-            result=math_document(a.source,a.out)
-        elif a.cmd=="inspect":
-            from . import reformat
-            result=reformat.inspect(a.source)
-        elif a.cmd=="reformat":
-            from . import templates, reformat
-            name=None if a.builtin else (a.template or templates.default_name())
-            item=templates.get(name) if name else None
-            if item is not None and "thesis_plan" in item:raise ValueError("完整论文组装模板仅支持新建论文；重排请选择正文模板。")
-            result=reformat.apply(a.source,item["profile"] if item is not None else None,a.out,
-                                  review=read_json(a.review) if a.review else None,page_layout=a.page_layout,
-                                  section_index=a.section)
-            result["template"]=name
-            if item is None:
-                result.update(word_profile="CN_REPORT",layout_source="built-in")
-        else:
-            result=audit_document(a.source)
-        emit(result)
-        if a.cmd=="audit-rules" and result.get("status")!="MATCH":
-            return 1
-        return 1 if result.get("status")=="BLOCKED" else 0
+        result = build_document(source, destination, builtin_template=selected["id"])
     except Exception as exc:
-        result=runtime.failure(exc)
-        if a.cmd=='format':
-            result['message']='未能生成可验证的副本，原稿已保留。'
-            if isinstance(exc,FileExistsError) or '另存为新文件' in str(exc):
-                result['message']='已有同名文件，请让助手另存为新的排版稿。'
-            elif 'Missing or ambiguous draft marker' in str(exc) or 'Missing or ambiguous keywords' in str(exc):
-                result['message']='初稿缺少清晰的中英文摘要、关键词或参考文献标题，无法自动分节。'
-            elif 'cover' in str(exc).lower() or 'template hash' in str(exc).lower():
-                result['message']='模板或封面信息与本次复核不一致，请先让助手重新核对模板。'
-        else:
-            result['message']='操作未完成，请查看具体原因；不要重复尝试或修改系统权限。'
-        emit(result)
-        return 1
+        return blocked("BUILD_FAILED", str(exc))
+    job.add_tool_call("paperfit.document.render",
+                      inputs={"template": selected["id"], "profile": selected["profile"]},
+                      outputs={"status": result.get("status", "PASS"),
+                               "template": selected["id"]})
+    job.transition(JobStatus.BUILT, next_action="audit_document")
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        audit = audit_document(destination)
+    except Exception as exc:
+        return blocked("AUDIT_FAILED", str(exc))
+    job.add_tool_call("paperfit.document.audit", inputs={"output": str(destination)},
+                      outputs={"status": audit.get("status", "UNKNOWN")})
+    job.evidence.append({"kind": "audit", "status": audit.get("status"),
+                         "scope": audit.get("scope")})
+    if audit.get("status") != "PASS":
+        job.warnings.append("document audit did not pass")
+        job.transition(JobStatus.REVIEW_REQUIRED, next_action="review_audit",
+                       reason="generated document requires review")
+        job.save()
+        return job.to_dict()
+    job.transition(JobStatus.AUDITED, next_action="deliver")
+    job.add_artifact(destination, kind="docx", label="PaperFit generated document", role="delivery")
+    job.transition(JobStatus.DELIVERED, next_action=None)
+    job.save()
+    return job.to_dict()

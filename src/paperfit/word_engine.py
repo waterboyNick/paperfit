@@ -321,7 +321,7 @@ def build(spec,base,out,template=None,*,external_refs=()):
     with staging(out.parent) as td:
         staged=Path(td)/'staged.docx';staged.write_bytes(data);report=audit(staged,m,manifest);report['cross_reference_audit']=audit_crossrefs(staged,external_refs);staged.replace(out)
     report['math_rendering']=render_report or {'status':'NOT_REQUIRED'}
-    if spec['profile']=='CN_REPORT':
-        report['word_profile']='CN_REPORT';report['layout_source']='template' if template else 'built-in'
+    report['word_profile'] = spec['profile']
+    report['layout_source'] = 'template' if template else 'built-in'
     return report
 

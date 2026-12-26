@@ -1,0 +1,59 @@
+{
+  "schema_version": "paperfit-product-scenarios/1",
+  "scenarios": [
+    {
+      "id": "default_cn_report",
+      "journey": "new_or_existing_manuscript_without_reference",
+      "language": "zh-CN",
+      "genre": "course_report",
+      "template_mode": "builtin",
+      "template_status": "FULL_TEMPLATE",
+      "expected_states": ["INTAKE", "MANUSCRIPT_READY", "TEMPLATE_RESOLVED", "PLAN_READY", "BUILT", "AUDITED", "DELIVERED"]
+    },
+    {
+      "id": "default_en_paper",
+      "journey": "new_or_existing_manuscript_without_reference",
+      "language": "en-US",
+      "genre": "paper",
+      "template_mode": "builtin",
+      "template_status": "FULL_TEMPLATE",
+      "expected_states": ["INTAKE", "MANUSCRIPT_READY", "TEMPLATE_RESOLVED", "PLAN_READY", "BUILT", "AUDITED", "DELIVERED"]
+    },
+    {
+      "id": "existing_docx_preserves_original",
+      "journey": "existing_manuscript_without_reference",
+      "language": "zh-CN",
+      "genre": "thesis",
+      "template_mode": "builtin",
+      "template_status": "FULL_TEMPLATE",
+      "expected_states": ["INTAKE", "MANUSCRIPT_READY", "TEMPLATE_RESOLVED", "PLAN_READY", "BUILT", "AUDITED", "DELIVERED"]
+    },
+    {
+      "id": "external_template_requires_review",
+      "journey": "existing_manuscript_with_reference",
+      "language": "zh-CN",
+      "genre": "thesis",
+      "template_mode": "external",
+      "template_status": "ASSISTED_TEMPLATE",
+      "expected_states": ["INTAKE", "MANUSCRIPT_READY", "TEMPLATE_RESOLVED", "PLAN_READY", "REVIEW_REQUIRED"]
+    },
+    {
+      "id": "external_template_reference_only",
+      "journey": "existing_manuscript_with_unsupported_reference",
+      "language": "zh-CN",
+      "genre": "thesis",
+      "template_mode": "external",
+      "template_status": "REFERENCE_ONLY",
+      "expected_states": ["INTAKE", "MANUSCRIPT_READY", "TEMPLATE_RESOLVED", "REVIEW_REQUIRED"]
+    },
+    {
+      "id": "iterative_revision_keeps_versions",
+      "journey": "existing_manuscript_revision",
+      "language": "zh-CN",
+      "genre": "course_report",
+      "template_mode": "builtin",
+      "template_status": "FULL_TEMPLATE",
+      "expected_states": ["INTAKE", "MANUSCRIPT_READY", "TEMPLATE_RESOLVED", "PLAN_READY", "BUILT", "AUDITED", "DELIVERED", "INTAKE", "PLAN_READY", "BUILT", "AUDITED", "DELIVERED"]
+    }
+  ]
+}
