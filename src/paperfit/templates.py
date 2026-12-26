@@ -22,7 +22,12 @@ BUILTIN_CATALOG = (
         "profile": "CN_REPORT",
         "language": "zh-CN",
         "genre": "course_report",
-        "description": "中文课程论文、课程报告和一般研究报告。",
+        "description": "中文课程报告。保留课程归属信息，只生成中文摘要，不默认生成英文摘要。",
+        "contract": {
+            "cover": "course_assignment",
+            "abstracts": ["zh"],
+            "course_fields": True,
+        },
     },
     {
         "id": "cn-paper",
@@ -30,7 +35,12 @@ BUILTIN_CATALOG = (
         "profile": "CN_PAPER",
         "language": "zh-CN",
         "genre": "paper",
-        "description": "中文学术论文和需要学术论文正文样式的新稿。",
+        "description": "中文学术论文。去除课程作业字段，保留正文、中文摘要和学术论文结构。",
+        "contract": {
+            "cover": "academic_title",
+            "abstracts": ["zh", "en"],
+            "course_fields": False,
+        },
     },
     {
         "id": "en-paper",
@@ -38,7 +48,12 @@ BUILTIN_CATALOG = (
         "profile": "EN_PAPER",
         "language": "en",
         "genre": "paper",
-        "description": "English academic papers and reports.",
+        "description": "English academic paper. No course cover, student ID, supervisor, or assignment date unless explicitly supplied as author metadata.",
+        "contract": {
+            "cover": "academic_title",
+            "abstracts": ["en"],
+            "course_fields": False,
+        },
     },
 )
 
