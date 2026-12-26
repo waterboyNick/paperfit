@@ -130,13 +130,17 @@ class OrchestrationContract(unittest.TestCase):
             self.assertEqual(result["tool_calls"][0]["inputs"]["profile"], "EN_PAPER")
 
     def test_structured_job_with_reference_waits_for_agent_review(self):
+        from docx import Document
         from paperfit.orchestration import run_structured_job
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             source = root / "manuscript.json"
             source.write_text(json.dumps({"blocks": []}), encoding="utf-8")
             reference = root / "school-template.docx"
-            reference.write_bytes(b"template")
+            doc = Document()
+            doc.add_paragraph("1 Introduction")
+            doc.add_paragraph("This is a synthetic body paragraph long enough to be a candidate sample. " * 2)
+            doc.save(reference)
             result = run_structured_job(
                 {"task": "create_or_format_paper", "source_files": [str(source)],
                  "reference_files": [str(reference)]},
@@ -144,8 +148,27 @@ class OrchestrationContract(unittest.TestCase):
             )
             self.assertEqual(result["status"], "REVIEW_REQUIRED")
             self.assertFalse((root / "result.docx").exists())
-            self.assertEqual(result["next_action"], "inspect_template")
-            self.assertEqual(result["questions"], ["请先理解并确认外部模板，再执行文档生成。"])
+            self.assertEqual(result["next_action"], "choose_body_section")
+            self.assertEqual(result["template_profile"]["support"], "ASSISTED_TEMPLATE")
+            self.assertEqual(result["tool_calls"][0]["name"], "paperfit.template.inspect")
+            self.assertTrue(result["template_profile"]["profile"]["body_candidates"])
+
+    def test_understand_template_invalid_input_is_blocked_without_output(self):
+        from paperfit.orchestration import run_structured_job
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "manuscript.json"
+            source.write_text(json.dumps({"blocks": []}), encoding="utf-8")
+            reference = root / "school-template.txt"
+            reference.write_text("not a docx", encoding="utf-8")
+            result = run_structured_job(
+                {"task": "create_or_format_paper", "source_files": [str(source)],
+                 "reference_files": [str(reference)]},
+                root / "jobs", root / "result.docx",
+            )
+            self.assertEqual(result["status"], "BLOCKED")
+            self.assertEqual(result["template_profile"]["support"], "INVALID_INPUT")
+            self.assertFalse((root / "result.docx").exists())
 
     def test_cli_run_exposes_agent_job_contract(self):
         from unittest.mock import patch

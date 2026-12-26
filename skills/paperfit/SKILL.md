@@ -27,7 +27,11 @@ description: 在具备本地终端和文件访问能力的 Agent 中生成可编
 
 当 Agent 已经根据用户材料生成了结构化论文稿件时，优先使用任务级入口 `run REQUEST.json --workspace WORKSPACE --out OUTPUT.docx`。请求文件由 Agent 在工作区内部生成，用户不需要编写或理解它。该入口会创建任务 manifest，按语言和体裁选择内置模板，生成新 Word，执行结构审计并记录工具轨迹。带有学校模板时先返回 `REVIEW_REQUIRED`，由 Agent 读取模板证据并决定下一步，不得把模板解析结果直接当成完整交付。
 
+外部模板任务的 `template_profile` 包含 `support`、`profile`、`evidence`、`risks`、`questions` 和 `next_action`。`FULL_TEMPLATE` 才表示关键结构已经核对，`ASSISTED_TEMPLATE` 需要 Agent 复核字段或正文分节，`REFERENCE_ONLY` 只能作为参考，`INVALID_INPUT` 需要更换或修复文件。遇到 `REVIEW_REQUIRED` 时继续依据这些字段决策，遇到 `BLOCKED` 时不要生成或交付 Word。
+
 已有 Word 初稿仍使用 `format` 路径。后续会把两条路径统一到同一个任务编排层，普通用户只看到自然语言任务和最终文件。
+
+真实 Windows Harness 的产品验收按 `docs/HARNESS_PRODUCT_ACCEPTANCE.md` 执行。需要确定性 smoke 时，Agent 可在已安装的 Harness Workspace 中运行 `python -I scripts/harness_smoke.py --workspace WORKSPACE --keep`。该 smoke 只证明 launcher、任务级 run、DOCX 交付和 manifest 审计，不能替代 Word 桌面视觉或编辑验收。没有真实 Harness 时必须记录为 `NOT_RUN`。
 
 ### 初稿需要判断时，助手主动复核
 

@@ -144,6 +144,7 @@ class JobManifest:
     questions: list[str] = field(default_factory=list)
     next_action: str | None = "inspect_request"
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    template_profile: dict[str, Any] | None = None
     error: dict[str, Any] | None = None
     created_at: str = field(default_factory=_utc_now)
     updated_at: str = field(default_factory=_utc_now)
@@ -223,6 +224,7 @@ class JobManifest:
             "questions": list(self.questions),
             "next_action": self.next_action,
             "tool_calls": list(self.tool_calls),
+            "template_profile": self.template_profile,
             "error": self.error,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -263,6 +265,7 @@ def load_job(manifest: str | Path) -> JobManifest:
         questions=list(data.get("questions") or []),
         next_action=data.get("next_action"),
         tool_calls=list(data.get("tool_calls") or []),
+        template_profile=data.get("template_profile"),
         error=data.get("error"),
         created_at=data.get("created_at", _utc_now()),
         updated_at=data.get("updated_at", _utc_now()),
@@ -270,6 +273,88 @@ def load_job(manifest: str | Path) -> JobManifest:
     if job.manifest_path != path:
         raise ValueError("manifest path does not match workspace")
     return job
+
+
+def understand_template(reference: str | Path) -> dict[str, Any]:
+    """Build an Agent-facing profile from one external DOCX without writing it.
+
+    The profile is an evidence packet, not an approval. It deliberately keeps
+    the existing read-only diagnosis scoped and maps its observations into the
+    product support levels used by the orchestration contract.
+    """
+    from . import template_diagnosis
+
+    path = Path(reference).expanduser().resolve()
+    base: dict[str, Any] = {
+        "path": str(path),
+        "support": TemplateSupport.INVALID_INPUT.value,
+        "status": "BLOCKED",
+        "evidence": [],
+        "risks": [],
+        "questions": [],
+        "next_action": "provide_valid_docx",
+    }
+    if path.suffix.lower() != ".docx":
+        base["risks"].append("参考模板必须是 DOCX 文件。")
+        return base
+    if not path.exists() or not path.is_file():
+        base["risks"].append("参考模板文件不存在。")
+        return base
+    try:
+        report = template_diagnosis.diagnose(path)
+    except Exception as exc:
+        base["risks"].append(f"模板无法读取或诊断失败：{str(exc)[:240]}")
+        return base
+
+    sections = report.get("sections") or []
+    candidates = list(report.get("body_candidates") or [])
+    full = report.get("full_thesis") or {}
+    suggested = full.get("suggested_mapping_check") or {}
+    table_review = bool(full.get("table_review_required"))
+    if suggested.get("status") == "PASS" and not table_review:
+        support = TemplateSupport.ASSISTED_TEMPLATE
+        next_action = "review_template_profile"
+        questions = ["请核对封面字段、页眉页脚和目录规则后再生成。"]
+    elif candidates:
+        support = TemplateSupport.ASSISTED_TEMPLATE
+        next_action = "choose_body_section"
+        questions = ["请确认哪个分节代表正文，再决定是否复用正文样式。"]
+    else:
+        support = TemplateSupport.REFERENCE_ONLY
+        next_action = "use_builtin_or_manual_mapping"
+        questions = ["模板缺少可安全迁移的正文样本，请选择内置模板或人工确认映射。"]
+
+    risks: list[str] = []
+    if table_review:
+        risks.append("封面字段表需要人工核对。")
+    if full.get("status") == "BLOCKED":
+        risks.append("完整论文结构未通过只读检查。")
+    if not candidates:
+        risks.append("没有发现可安全学习的正文候选分节。")
+    observed = sorted({role for row in sections for role in row.get("observed_roles", [])})
+    sha = report.get("source_sha256")
+    profile = {
+        "schema": "paperfit-template-profile/1",
+        "source_sha256": sha,
+        "sections": sections,
+        "body_candidates": candidates,
+        "observed_roles": observed,
+        "full_thesis": full,
+    }
+    return {
+        "status": "PASS",
+        "support": support.value,
+        "profile": profile,
+        "evidence": [
+            {"kind": "template_diagnosis", "scope": report.get("scope"),
+             "source_sha256": sha},
+            {"kind": "body_candidates", "sections": candidates,
+             "observed_roles": observed},
+        ],
+        "risks": risks,
+        "questions": questions,
+        "next_action": next_action,
+    }
 
 
 def run_structured_job(request: AgentRequest | Mapping[str, Any], workspace: str | Path,
@@ -302,11 +387,30 @@ def run_structured_job(request: AgentRequest | Mapping[str, Any], workspace: str
 
     job.transition(JobStatus.MANUSCRIPT_READY, next_action="resolve_template")
     if req.reference_files:
-        job.questions.append("请先理解并确认外部模板，再执行文档生成。")
-        job.evidence.append({"kind": "template", "support": "REVIEW_REQUIRED",
-                             "reference_files": [str(p) for p in req.reference_files]})
-        job.transition(JobStatus.REVIEW_REQUIRED, next_action="inspect_template",
-                       reason="external reference requires template understanding")
+        if len(req.reference_files) != 1:
+            job.questions.append("当前任务只支持一个参考模板，请保留一个模板后重试。")
+            job.transition(JobStatus.REVIEW_REQUIRED, next_action="choose_one_reference",
+                           reason="multiple external references require Agent selection")
+            job.save()
+            return job.to_dict()
+        profile = understand_template(req.reference_files[0])
+        job.template_profile = profile
+        job.add_tool_call("paperfit.template.inspect",
+                          inputs={"reference": str(req.reference_files[0])},
+                          outputs={"status": profile.get("status"),
+                                   "support": profile.get("support"),
+                                   "next_action": profile.get("next_action")})
+        job.evidence.append({"kind": "template", "support": profile.get("support"),
+                             "reference_files": [str(p) for p in req.reference_files],
+                             "source_sha256": (profile.get("profile") or {}).get("source_sha256")})
+        job.questions.extend(profile.get("questions") or [])
+        job.warnings.extend(profile.get("risks") or [])
+        if profile.get("support") == TemplateSupport.INVALID_INPUT.value:
+            job.transition(JobStatus.BLOCKED, next_action="provide_valid_docx",
+                           reason="external reference is invalid")
+        else:
+            job.transition(JobStatus.REVIEW_REQUIRED, next_action=profile.get("next_action"),
+                           reason="external reference requires Agent review")
         job.save()
         return job.to_dict()
 

@@ -1,0 +1,25 @@
+{
+  "schema_version": "2.0",
+  "profile": "CN_REPORT",
+  "title": "PaperFit Harness Smoke Test",
+  "blocks": [
+    {
+      "type": "heading",
+      "level": 1,
+      "text": "1 合成测试"
+    },
+    {
+      "type": "paragraph",
+      "content": "这是一篇只用于验证 Agent 调用 PaperFit 的合成课程报告。它不包含私人信息、真实研究结论或学校资产。"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "1.1 任务链路"
+    },
+    {
+      "type": "paragraph",
+      "content": "Agent 生成结构化稿件后，PaperFit 选择内置模板，生成可编辑 Word，执行审计并保留原始输入。"
+    }
+  ]
+}

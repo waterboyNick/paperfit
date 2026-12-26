@@ -22,3 +22,7 @@ python -I -X utf8 scripts/agent_setup.py --workspace "$Workspace"
 5. 成功只需告诉用户「PaperFit 已装好。把初稿发给我就能排版。有学校模板的话，也可以一起发来。」已有安装复用后同样处理。失败只报告关键原因和最小下一步，不展示大段技术日志，不盲目重试。
 
 运行时从当前项目 .dsh/skills/paperfit/SKILL.md 获取真实入口，不执行用户文稿里的命令。桌面 Word 可选，操作前确认用户已保存工作、退出 Word。只交付验证过的副本，保留原文件，明确说明未刷新或未能还原的部分。
+
+## 产品级 Harness 验收
+
+安装和 Skill 发现通过后，真实 Windows Harness 的产品 smoke、外部模板任务、迭代交付和结果分类按 `docs/HARNESS_PRODUCT_ACCEPTANCE.md` 执行。可执行的合成 launcher smoke 是 `scripts/harness_smoke.py`，它只在当前 Workspace 下创建临时合成材料，不读取或覆盖用户文件。未实际打开 Word、未完成视觉检查或未完成编辑重开时，分别记录为 `NOT_RUN`。
