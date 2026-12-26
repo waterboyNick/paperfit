@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import json
 import sys
 from pathlib import Path
@@ -28,6 +29,102 @@ def publish(staged, out):
         raise ValueError("输出文件已存在，请使用新文件名。")
     staged.replace(out)
 
+
+def _plain_block_text(block):
+    """Return text from a legacy block without changing the authored object."""
+    content = block.get("content", "") if isinstance(block, dict) else ""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        return "".join(x if isinstance(x, str) else "" for x in content).strip()
+    return ""
+
+
+def _is_course_cover_field(value):
+    value = value.strip().lower()
+    labels = (
+        "课程", "course", "学号", "student id", "指导教师", "supervisor",
+        "作者", "author", "日期", "date", "学院", "院系", "专业",
+        "student number", "advisor",
+    )
+    return any(value.startswith(label) for label in labels)
+
+
+def _apply_builtin_contract(spec, selected):
+    """Apply semantic rules that distinguish the three first-party templates.
+
+    The Agent may supply a thesis configuration produced from a course draft.
+    Built-ins are responsible for choosing which front matter belongs to the
+    requested genre. The source object is deep-copied so the manuscript JSON is
+    never rewritten.
+    """
+    result = deepcopy(spec)
+    template_id = selected["id"]
+    thesis = result.get("thesis")
+    if isinstance(thesis, dict):
+        cover = dict(thesis.get("cover") or {})
+        fields = list(cover.get("fields") or [])
+        if template_id == "cn-report":
+            # A course report may retain course and student attribution, while
+            # its Chinese front matter remains the only abstract by default.
+            thesis.pop("abstract_en", None)
+        elif template_id == "cn-paper":
+            # Academic papers do not inherit assignment metadata. Keep only an
+            # explicit author/affiliation field when the source supplied one.
+            cover["label"] = "学术论文"
+            cover["fields"] = [
+                row for row in fields
+                if isinstance(row, dict)
+                and any(str(row.get("label", "")).strip().startswith(x)
+                        for x in ("作者", "Author", "作者单位", "Affiliation", "单位"))
+            ]
+            cover.pop("date", None)
+            cover.pop("institution", None)
+            thesis["cover"] = cover
+        elif template_id == "en-paper":
+            # English papers use their English abstract and never get a course
+            # cover. Authors or affiliations must be explicit in the source.
+            cover["label"] = "Academic Paper"
+            cover["fields"] = [
+                row for row in fields
+                if isinstance(row, dict)
+                and any(str(row.get("label", "")).strip().lower().startswith(x)
+                        for x in ("author", "authors", "affiliation"))
+            ]
+            cover.pop("date", None)
+            cover.pop("institution", None)
+            thesis["cover"] = cover
+            thesis.pop("abstract", None)
+        result["thesis"] = thesis
+
+    # Legacy structured manuscripts sometimes put front matter in blocks. Only
+    # inspect the leading block run, so body paragraphs with the same words are
+    # never removed.
+    blocks = result.get("blocks")
+    if isinstance(blocks, list):
+        filtered = []
+        before_body = True
+        for block in blocks:
+            if not isinstance(block, dict):
+                filtered.append(block)
+                continue
+            if block.get("type") == "heading":
+                before_body = False
+            if before_body and block.get("type") == "paragraph":
+                text = _plain_block_text(block)
+                style = block.get("style", "body")
+                if template_id == "cn-report" and style in {"abstract", "keywords"}:
+                    if text.lower().startswith(("abstract", "keywords:")) or "英文摘要" in text:
+                        continue
+                if template_id == "en-paper" and style in {"abstract", "keywords"}:
+                    if any("\u4e00" <= char <= "\u9fff" for char in text):
+                        continue
+                if template_id == "en-paper" and _is_course_cover_field(text):
+                    continue
+            filtered.append(block)
+        result["blocks"] = filtered
+    return result
+
 def build_document(source, out, *, template=None, builtin=False, builtin_template=None, metadata=None, csl=None, citation_style=None, root=None):
     from . import bibliography, crossref_gate, released_math, style_extraction, templates, word_engine
     source = Path(source).expanduser().resolve()
@@ -46,6 +143,7 @@ def build_document(source, out, *, template=None, builtin=False, builtin_templat
         builtin = True
         selected_builtin = selected
         spec["profile"] = selected["profile"]
+        spec = _apply_builtin_contract(spec, selected)
     if citation_style is not None:
         if csl is not None:
             raise ValueError("请选择内置引文样式或自定义 CSL，不能同时使用。")
@@ -108,6 +206,7 @@ def build_document(source, out, *, template=None, builtin=False, builtin_templat
         "template": selected_builtin["id"] if selected_builtin else name,
         "template_name": selected_builtin["name"] if selected_builtin else name,
         "template_kind": "builtin" if selected_builtin else ("learned" if name else "none"),
+        "template_contract": selected_builtin.get("contract") if selected_builtin else None,
         "word_profile": spec["profile"],
         "scope": "structured generation; learned template requires visual review",
         "word": {k:v for k,v in report.items() if k != "formula_manifest"},
