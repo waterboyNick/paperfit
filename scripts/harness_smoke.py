@@ -18,7 +18,8 @@ import sys
 import tempfile
 
 
-MARKERS = (".dsh/skills/paperfit", ".agents/skills/paperfit")
+MANAGED_MARKER = ".dsh/skills/paperfit"
+SIDECAR_MARKER = ".agents/skills/paperfit"
 
 
 def parse_args(argv=None):
@@ -27,14 +28,15 @@ def parse_args(argv=None):
     p.add_argument("--fixture", type=Path,
                    default=Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "harness_smoke_manuscript.json")
     p.add_argument("--keep", action="store_true", help="keep the disposable smoke directory")
+    p.add_argument("--sidecar", action="store_true",
+                   help="explicitly test the .agents sidecar installation instead of the managed .dsh Skill")
     return p.parse_args(argv)
 
 
-def locate_skill(workspace: Path) -> Path:
-    candidates = [workspace / rel for rel in MARKERS]
-    for root in candidates:
-        if (root / "SKILL.md").is_file() and (root / "launch.py").is_file() and (root / "install.json").is_file():
-            return root
+def locate_skill(workspace: Path, *, sidecar=False) -> Path:
+    root = workspace / (SIDECAR_MARKER if sidecar else MANAGED_MARKER)
+    if (root / "SKILL.md").is_file() and (root / "launch.py").is_file() and (root / "install.json").is_file():
+        return root
     raise RuntimeError("INSTALLED_SKILL_NOT_FOUND")
 
 
@@ -58,13 +60,13 @@ def launcher_vector(skill: Path) -> tuple[Path, Path]:
     return python, launcher
 
 
-def run_smoke(workspace: Path, fixture: Path, *, keep=False) -> dict:
+def run_smoke(workspace: Path, fixture: Path, *, keep=False, sidecar=False) -> dict:
     workspace = workspace.expanduser().resolve(strict=True)
     fixture = fixture.expanduser().resolve(strict=True)
     if fixture.suffix.lower() != ".json":
         raise RuntimeError("FIXTURE_MUST_BE_JSON")
     source_bytes = fixture.read_bytes()
-    skill = locate_skill(workspace)
+    skill = locate_skill(workspace, sidecar=sidecar)
     python, launcher = launcher_vector(skill)
     root = Path(tempfile.mkdtemp(prefix="paperfit-harness-smoke-", dir=str(workspace)))
     request = root / "request.json"
@@ -117,7 +119,8 @@ def run_smoke(workspace: Path, fixture: Path, *, keep=False) -> dict:
         ) else "FAIL"
         return {
             "status": checks["status"],
-            "scope": "launcher discovery, Agent run, DOCX delivery and manifest audit",
+            "scope": ("sidecar launcher discovery, Agent run, DOCX delivery and manifest audit"
+                      if sidecar else "managed .dsh Skill discovery, Agent run, DOCX delivery and manifest audit"),
             "checks": checks,
             "output": str(output) if output.is_file() else None,
             "manifest": str(manifests[0]) if len(manifests) == 1 else None,
@@ -134,7 +137,7 @@ def run_smoke(workspace: Path, fixture: Path, *, keep=False) -> dict:
 def main(argv=None):
     args = parse_args(argv)
     try:
-        print(json.dumps(run_smoke(args.workspace, args.fixture, keep=args.keep),
+        print(json.dumps(run_smoke(args.workspace, args.fixture, keep=args.keep, sidecar=args.sidecar),
                          ensure_ascii=False, indent=2))
         return 0
     except Exception as exc:

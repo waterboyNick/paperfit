@@ -84,6 +84,24 @@ class Onboarding(unittest.TestCase):
             self.assertEqual((self.ws/'.paperfit'/result['transaction']/'previous/install.json').read_bytes(),before)
             self.assertEqual(agent.setup(self.ws,upgrade=True)['action'],'REUSED')
 
+    def test_upgrade_ignores_package_builtins_when_checking_user_templates(self):
+        create,_,receipt=self.seed_desktop()
+        home=self.ws/'.paperfit/home'
+        (home/'templates').mkdir()
+        (home/'templates'/'campus.json').write_text('{}',encoding='utf8')
+        (home/'settings.json').write_text(json.dumps({'default_template':'campus'}),encoding='utf8')
+        listing={'templates':[
+            {'name':'中文课程报告','status':'BUILTIN','source':'package'},
+            {'name':'中文学术论文','status':'BUILTIN','source':'package'},
+            {'name':'campus','status':'EXTRACTED_REVIEW_REQUIRED','source':'user'},
+        ],'default':'campus'}
+        with patch.object(agent,'create',side_effect=create),patch.object(agent,'verify',return_value=listing),patch.object(agent,'run'):
+            result=agent.setup(self.ws,upgrade=True)
+        self.assertEqual(result['action'],'UPGRADED')
+        self.assertTrue((self.dest/'launch.py').is_file())
+        cfg=json.loads((self.dest/'install.json').read_text(encoding='utf8'))
+        self.assertEqual(cfg['argv'],[cfg['python'],str(self.dest/'launch.py')])
+
     def test_failed_refresh_keeps_installed_copy(self):
         create,_,receipt=self.seed_desktop()
         original=receipt.read_bytes()

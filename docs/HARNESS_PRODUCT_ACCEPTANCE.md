@@ -83,6 +83,16 @@ python -I scripts/harness_smoke.py --workspace "$Workspace" --keep
 
 脚本输出 `PASS` 才能记录为 Harness smoke 通过。`desktop_word` 和 `visual_review` 默认是 `NOT_RUN`，不能从 smoke 结果推导 Word 桌面验收。
 
+### 2.3 真实 Word 验收
+
+正式受管升级并确认新会话已经发现 `.dsh` Skill 后，在同一 Windows Harness 工作区运行：
+
+```powershell
+python -I scripts/harness_word_acceptance.py --workspace "$Workspace" --confirm-idle --check-edit
+```
+
+该脚本只接受 `.dsh/skills/paperfit`，拒绝 `.agents` 旁路安装。它依次调用任务级 `run`、`word-probe`、`word-finalize --check-edit` 和最终 `audit`，保留合成原稿，且不会接管、结束或修改用户已有的 Word 进程。没有 `--confirm-idle` 时，Word 阶段应保持为阻塞状态。
+
 ## 5. 第三阶段外部模板任务
 
 在同一个真实 Harness 会话中上传一份公开、无私人信息的学校模板和合成稿件，发送：

@@ -13,7 +13,7 @@ import uuid
 
 SOURCE = Path(__file__).resolve().parents[1]
 SCHEMA = 'paperfit-skill-install/1'
-DOCS = ('docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md','docs/TEMPLATE_DIAGNOSIS.md')
+DOCS = ('docs/INPUT.md','docs/REFORMAT.md','docs/THESIS.md','docs/TEMPLATE_DIAGNOSIS.md','docs/HARNESS_PRODUCT_ACCEPTANCE.md')
 MANAGED_FILES = {'SKILL.md','launch.py',*DOCS}
 # Keep these requirements aligned with pyproject.toml; pip resolves dependencies.
 TEXT_WHEELS = ('setuptools>=69','wheel','python-docx==1.2.0','lxml>=6,<7','Pillow>=11,<13','pypdf>=6.1,<8')
@@ -157,6 +157,12 @@ def prepare_runtime(owned,env,math,wheelhouse=None):
              '--dest',wheelhouse,*TEXT_WHEELS,*([MATH_WHEEL] if math else [])],env,phase='wheel_acquisition',timeout=300)
     run([*pip,'install','--no-input','--no-index','--find-links',wheelhouse,
          '--cache-dir',env['PAPERFIT_CACHE_DIR'],str(SOURCE)+('[math]' if math else '')],env,phase='pip_install',timeout=300)
+    # Created runtimes use the same trusted desktop binding as managed
+    # runtimes. The launcher will therefore route Word probe/finalize through
+    # paperfit.desktop as well as ordinary CLI commands.
+    workspace=Path(env['PAPERFIT_WORK_DIR']).resolve().parent.parent
+    owned.mkdir(parents=True,exist_ok=True)
+    (owned/'binding.json').write_text(json.dumps({'workspace':str(workspace)}),encoding='utf8')
     return py
 
 
@@ -198,7 +204,13 @@ for key in ("PYTHONPATH","PYTHONHOME"):
     env.pop(key,None)
 env.update(PAPERFIT_WORK_DIR=cfg["work"],PAPERFIT_HOME=cfg["home"],PAPERFIT_CACHE_DIR=cfg["cache"],
            TMP=cfg["temp"],TEMP=cfg["temp"],TMPDIR=cfg["temp"],PYTHONUTF8="1")
-raise SystemExit(subprocess.call([cfg["python"],"-I","-m","paperfit",*sys.argv[1:]],env=env))
+# Created managed runtimes carry the desktop binding.  Use the desktop entry
+# when it is present so Word probe/finalize gets the same integrity checks as
+# the legacy managed installer.  Adopted interpreters stay on the plain CLI
+# entry and still receive the explicit workspace environment above.
+runtime=Path(cfg["python"]).resolve().parent.parent
+module="paperfit.desktop" if (runtime/"binding.json").is_file() else "paperfit"
+raise SystemExit(subprocess.call([cfg["python"],"-I","-m",module,*sys.argv[1:]],env=env))
 '''
 
 
@@ -221,6 +233,8 @@ description: 使用本地 PaperFit 生成可编辑 Word、学习学校参考模�
 不要重复安装、改动全局 PATH、复制编码器源码或调用其他 Python。模板和设置通过本地 launcher 持久保存。只在用户授权的工作区读写。升级仅使用维护者批准的新版源码与显式维护流程，不能覆盖现有模板或自动升级。
 
 - 用户只交初稿说“帮我排版”时，运行 `format 稿件.docx` 自动另存为中文基础版，已有学校要求优先遵循。新建结构化文档用 `build SOURCE.json --builtin --out NEW.docx`。不让用户编写配置文件，不自动沿用上次学校的格式。已有稿件不需要打开 Word。
+- Agent 已经生成结构化论文稿件时，优先使用任务级 `run REQUEST.json --workspace WORKSPACE --out OUTPUT.docx`。请求文件由 Agent 在工作区内部生成，用户不需要编写它。该入口按语言和体裁选择内置模板，生成新 Word，执行审计并写入任务 manifest。带学校模板时先返回 `REVIEW_REQUIRED`，由 Agent 读取模板证据后决定下一步。
+- 真实 Windows Harness 的产品验收按 `docs/HARNESS_PRODUCT_ACCEPTANCE.md` 执行。`scripts/harness_smoke.py` 只作为开发仓库中的合成 launcher smoke，不替代 Word 桌面视觉或编辑验收。没有真实 Harness 时必须记录为 `NOT_RUN`。
 - 先判断文稿用途。模板里的示例、教学说明、不同学位的条款可能冲突，结合用户要求与上下文识别适用范围。不要按学校名称或上次选择套用。短报告保留原结构，基础版识别为完整论文时自动分节。需要调整时读 docs/REFORMAT.md，借助 inspect 和 --review 自行调整论文结构、段落角色或单张表，勿让用户写配置。
 - 复核学校模板时，按 docs/THESIS.md 可用 appendix 及 numbering 独立决定附录、图、表、公式编号。对照证据复查 written.review_locations、content_review.agent_review_locations、声明差异和缺失字段。检查未自动覆盖的要求，不猜测适用学位，不代签或擅改声明。只把需要本人决定的事项交给用户。
 - 新排版稿由程序自动处理目录。用户反馈换电脑后页码有误或要更新旧版 PaperFit 稿件时，直接用 `check-toc 稿件.docx --out 新副本.docx` 另存并核对，无需用户启动 Word。有 PDF 需求时追加 `--preview`。仅查已有预览用 `check-toc 稿件.docx --pdf 稿件.pdf`。rendered_matched 是预览中核对正确的条数，cache_matched 是 Word 存储页码正确的条数。两者可能不同，勿把跨环境的缓存差异说成预览错页。发生章节增删或改名时，须重新生成目录。只报告本次实际检查的范围。

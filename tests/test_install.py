@@ -36,6 +36,7 @@ class Installer(unittest.TestCase):
         self.assertEqual(Path(vector[1]),self.dest/'launch.py')
         self.assertIn('template thesis-plan-inspect',skill)
         self.assertIn('paperfit-thesis-plan/2',skill)
+        self.assertIn('paperfit.desktop',installer.LAUNCHER)
 
     def test_unmanaged_collision_never_modified(self):
         self.dest.mkdir();p=self.dest/'SKILL.md';p.write_text('original')
