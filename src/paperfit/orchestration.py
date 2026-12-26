@@ -145,6 +145,7 @@ class JobManifest:
     next_action: str | None = "inspect_request"
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     template_profile: dict[str, Any] | None = None
+    desktop_word: str = "NOT_REQUESTED"
     error: dict[str, Any] | None = None
     created_at: str = field(default_factory=_utc_now)
     updated_at: str = field(default_factory=_utc_now)
@@ -225,6 +226,7 @@ class JobManifest:
             "next_action": self.next_action,
             "tool_calls": list(self.tool_calls),
             "template_profile": self.template_profile,
+            "desktop_word": self.desktop_word,
             "error": self.error,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -266,6 +268,7 @@ def load_job(manifest: str | Path) -> JobManifest:
         next_action=data.get("next_action"),
         tool_calls=list(data.get("tool_calls") or []),
         template_profile=data.get("template_profile"),
+        desktop_word=data.get("desktop_word", "NOT_REQUESTED"),
         error=data.get("error"),
         created_at=data.get("created_at", _utc_now()),
         updated_at=data.get("updated_at", _utc_now()),
@@ -459,5 +462,11 @@ def run_structured_job(request: AgentRequest | Mapping[str, Any], workspace: str
     job.transition(JobStatus.AUDITED, next_action="deliver")
     job.add_artifact(destination, kind="docx", label="PaperFit generated document", role="delivery")
     job.transition(JobStatus.DELIVERED, next_action=None)
+    job.evidence.append({
+        "kind": "desktop_word",
+        "status": job.desktop_word,
+        "required": False,
+        "message": "PaperFit 交付可编辑 DOCX 不依赖 Word 桌面自动化。",
+    })
     job.save()
     return job.to_dict()

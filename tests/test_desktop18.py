@@ -32,6 +32,18 @@ class DesktopChecks(unittest.TestCase):
         self.assertEqual(self.invoke(4096),(1,0))
         self.assertEqual(self.invoke(12288),(1,0))
 
+    def test_desktop_status_reports_deferred_without_starting_word(self):
+        from types import SimpleNamespace
+        with patch.object(sys,'prefix',str(self.root)),patch.object(sys,'argv',['entry','desktop-status']),patch.object(desktop,'integrity',return_value=4096),patch.dict(os.environ):
+            with patch.object(sys,'flags',SimpleNamespace(isolated=1)):
+                with patch('builtins.print') as emit:
+                    code=desktop.main()
+        self.assertEqual(code,0)
+        payload=json.loads(emit.call_args.args[0])
+        self.assertEqual(payload['status'],'DEFERRED')
+        self.assertEqual(payload['code'],'NORMAL_USER_SESSION_REQUIRED')
+        self.assertFalse(payload['required'])
+
     def test_workspace_runtime_rejected(self):
         self.root=self.root.rename(self.ws/'runtime')
         with self.assertRaisesRegex(ValueError,'binding'):

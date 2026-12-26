@@ -46,6 +46,15 @@ def main():
         if path.resolve(strict=True)!=path or not path.is_dir():
             raise ValueError('Workspace data directory redirected')
         os.environ[key]=str(path)
+    if sys.argv[1:]==['desktop-status']:
+        rid=integrity()
+        available = rid is None or 8192 <= rid < 12288
+        print(json.dumps(dict(status='PASS' if available else 'DEFERRED',
+                              desktop_word='AVAILABLE' if available else 'DEFERRED',
+                              code=None if available else 'NORMAL_USER_SESSION_REQUIRED',
+                              integrity_rid=rid,
+                              required=False)))
+        return 0
     if sys.argv[1:]==['desktop-check'] or sys.argv[1:2] in (['word-probe'],['word-finalize']):
         rid=integrity()
         if rid is not None and not 8192<=rid<12288:

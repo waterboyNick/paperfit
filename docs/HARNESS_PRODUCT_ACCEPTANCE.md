@@ -91,7 +91,7 @@ python -I scripts/harness_smoke.py --workspace "$Workspace" --keep
 python -I scripts/harness_word_acceptance.py --workspace "$Workspace" --confirm-idle --check-edit
 ```
 
-该脚本只接受 `.dsh/skills/paperfit`，拒绝 `.agents` 旁路安装。它依次调用任务级 `run`、`word-probe`、`word-finalize --check-edit` 和最终 `audit`，保留合成原稿，且不会接管、结束或修改用户已有的 Word 进程。没有 `--confirm-idle` 时，Word 阶段应保持为阻塞状态。
+该脚本只接受 `.dsh/skills/paperfit`，拒绝 `.agents` 旁路安装。它先调用任务级 `run` 和 `desktop-status`。宿主处于低完整性会话时，脚本返回 `DEFERRED`，保留并交付已生成 DOCX，不要求用户切换终端。桌面能力可用且提供 `--confirm-idle` 时，才继续调用 `word-probe`、`word-finalize --check-edit` 和最终 `audit`。脚本不会接管、结束或修改用户已有的 Word 进程。
 
 ## 5. 第三阶段外部模板任务
 

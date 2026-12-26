@@ -2,9 +2,11 @@
 
 This command is intentionally Windows-only in practice. It refuses sidecar
 ``.agents`` installations, creates only synthetic output under ``--out-dir``,
-and never attaches to or terminates an existing Word process. The launcher is
-expected to route through ``paperfit.desktop`` so ``word-probe`` and
-``word-finalize`` retain their desktop safety checks.
+and never attaches to or terminates an existing Word process. It always
+delivers the task-level DOCX first. A low-integrity host returns ``DEFERRED``
+with the delivered output and does not ask the user to switch terminals. The
+launcher is expected to route through ``paperfit.desktop`` so desktop checks
+retain their safety boundary.
 """
 from __future__ import annotations
 
@@ -106,8 +108,9 @@ def run_acceptance(args) -> dict:
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     fixture_bytes = fixture.read_bytes()
     manuscript.write_bytes(fixture_bytes)
-    report = {"status": "BLOCKED", "scope": "managed .dsh launcher, run, Word probe, Word finalize and audit",
-              "skill": str(skill), "output_dir": str(out), "desktop_word": "NOT_RUN"}
+    report = {"status": "BLOCKED", "scope": "managed .dsh launcher, run, optional Word probe, Word finalize and audit",
+              "skill": str(skill), "output_dir": str(out), "desktop_word": "NOT_RUN",
+              "product_delivery": "NOT_RUN"}
     rc, result, err = call(python, launcher, ["run", str(request), "--workspace", str(jobs), "--out", str(generated)], cwd=workspace)
     report["run"] = {"exit": rc, "result": result, "stderr_tail": err}
     if rc or result.get("status") != "DELIVERED" or not generated.is_file():
@@ -115,6 +118,16 @@ def run_acceptance(args) -> dict:
         return report
     if manuscript.read_bytes() != fixture_bytes:
         report["code"] = "SOURCE_CHANGED"
+        return report
+    rc, result, err = call(python, launcher, ["desktop-status"], cwd=workspace)
+    report["desktop_status"] = {"exit": rc, "result": result, "stderr_tail": err}
+    if result.get("status") == "DEFERRED" and result.get("code") == "NORMAL_USER_SESSION_REQUIRED":
+        report.update(status="DEFERRED", product_delivery="DELIVERED", desktop_word="DEFERRED",
+                      code="DESKTOP_HOST_UNAVAILABLE",
+                      next_action="Word desktop requires a normal interactive user session")
+        return report
+    if rc or result.get("status") != "PASS":
+        report["code"] = "DESKTOP_STATUS_FAILED"
         return report
     probe_workspace.mkdir(exist_ok=True)
     probe_args = ["word-probe", "--workspace", str(probe_workspace)]
@@ -140,7 +153,7 @@ def run_acceptance(args) -> dict:
     if rc or result.get("status") != "PASS":
         report["code"] = "FINAL_AUDIT_FAILED"
         return report
-    report.update(status="PASS", desktop_word="PASS", source_unchanged=True,
+    report.update(status="PASS", product_delivery="DELIVERED", desktop_word="PASS", source_unchanged=True,
                   generated=str(generated), finalized=str(finalized))
     return report
 
@@ -150,7 +163,7 @@ def main(argv=None):
     try:
         report = run_acceptance(args)
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0 if report.get("status") == "PASS" else 1
+        return 0 if report.get("status") in ("PASS", "DEFERRED") else 1
     except Exception as exc:
         print(json.dumps({"status": "BLOCKED", "code": type(exc).__name__,
                           "message": str(exc)[:500], "desktop_word": "NOT_RUN"},

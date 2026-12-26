@@ -101,6 +101,7 @@ class OrchestrationContract(unittest.TestCase):
                 root / "jobs", output,
             )
             self.assertEqual(result["status"], "DELIVERED")
+            self.assertEqual(result["desktop_word"], "NOT_REQUESTED")
             self.assertTrue(output.exists())
             self.assertEqual(len(result["artifacts"]), 1)
             self.assertEqual(result["artifacts"][0]["role"], "delivery")
