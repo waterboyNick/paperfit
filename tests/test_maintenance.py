@@ -199,5 +199,9 @@ class Maintenance(unittest.TestCase):
         with self.assertRaises(i.Blocked) as e:m.setup(self.args)
         self.assertEqual(e.exception.code,'PATH_REDIRECTED');self.assertEqual(m.tree_hashes(self.dest),self.old)
 
+    def test_normalized_absolute_path_is_not_redirected(self):
+        alias=self.home.parent/'..'/self.home.parent.name/self.home.name
+        self.assertEqual(m.real(alias),alias)
+
 
 if __name__=='__main__':unittest.main()

@@ -25,8 +25,31 @@ def require(ok,code,detail):
     if not ok:raise Blocked(code,detail)
 
 
+def _has_symlink_component(path):
+    """Reject real link/junction components while accepting Windows aliases.
+
+    Path.resolve() also canonicalizes harmless Windows spelling differences,
+    including short names and case. Comparing that result with the original
+    string therefore rejects valid runner paths. Walking each component keeps
+    the redirect protection without treating an equivalent spelling as a link.
+    """
+    path=Path(path)
+    if not path.is_absolute():
+        return True
+    current=Path(path.anchor)
+    for part in path.parts[1:]:
+        current=current/part
+        try:
+            if current.is_symlink() or getattr(current,'is_junction',lambda:False)():
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def real(path):
-    require(not path.is_symlink() and path.resolve()==path,'PATH_REDIRECTED','维护路径被重定向。')
+    path=Path(path)
+    require(not _has_symlink_component(path),'PATH_REDIRECTED','维护路径被重定向。')
     return path
 
 
