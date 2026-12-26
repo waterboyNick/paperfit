@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import json
 import sys
 from pathlib import Path
@@ -28,7 +29,103 @@ def publish(staged, out):
         raise ValueError("输出文件已存在，请使用新文件名。")
     staged.replace(out)
 
-def build_document(source, out, *, template=None, builtin=False, metadata=None, csl=None, citation_style=None, root=None):
+
+def _plain_block_text(block):
+    """Return text from a legacy block without changing the authored object."""
+    content = block.get("content", "") if isinstance(block, dict) else ""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        return "".join(x if isinstance(x, str) else "" for x in content).strip()
+    return ""
+
+
+def _is_course_cover_field(value):
+    value = value.strip().lower()
+    labels = (
+        "课程", "course", "学号", "student id", "指导教师", "supervisor",
+        "作者", "author", "日期", "date", "学院", "院系", "专业",
+        "student number", "advisor",
+    )
+    return any(value.startswith(label) for label in labels)
+
+
+def _apply_builtin_contract(spec, selected):
+    """Apply semantic rules that distinguish the three first-party templates.
+
+    The Agent may supply a thesis configuration produced from a course draft.
+    Built-ins are responsible for choosing which front matter belongs to the
+    requested genre. The source object is deep-copied so the manuscript JSON is
+    never rewritten.
+    """
+    result = deepcopy(spec)
+    template_id = selected["id"]
+    thesis = result.get("thesis")
+    if isinstance(thesis, dict):
+        cover = dict(thesis.get("cover") or {})
+        fields = list(cover.get("fields") or [])
+        if template_id == "cn-report":
+            # A course report may retain course and student attribution, while
+            # its Chinese front matter remains the only abstract by default.
+            thesis.pop("abstract_en", None)
+        elif template_id == "cn-paper":
+            # Academic papers do not inherit assignment metadata. Keep only an
+            # explicit author/affiliation field when the source supplied one.
+            cover["label"] = "学术论文"
+            cover["fields"] = [
+                row for row in fields
+                if isinstance(row, dict)
+                and any(str(row.get("label", "")).strip().startswith(x)
+                        for x in ("作者", "Author", "作者单位", "Affiliation", "单位"))
+            ]
+            cover.pop("date", None)
+            cover.pop("institution", None)
+            thesis["cover"] = cover
+        elif template_id == "en-paper":
+            # English papers use their English abstract and never get a course
+            # cover. Authors or affiliations must be explicit in the source.
+            cover["label"] = "Academic Paper"
+            cover["fields"] = [
+                row for row in fields
+                if isinstance(row, dict)
+                and any(str(row.get("label", "")).strip().lower().startswith(x)
+                        for x in ("author", "authors", "affiliation"))
+            ]
+            cover.pop("date", None)
+            cover.pop("institution", None)
+            thesis["cover"] = cover
+            thesis.pop("abstract", None)
+        result["thesis"] = thesis
+
+    # Legacy structured manuscripts sometimes put front matter in blocks. Only
+    # inspect the leading block run, so body paragraphs with the same words are
+    # never removed.
+    blocks = result.get("blocks")
+    if isinstance(blocks, list):
+        filtered = []
+        before_body = True
+        for block in blocks:
+            if not isinstance(block, dict):
+                filtered.append(block)
+                continue
+            if block.get("type") == "heading":
+                before_body = False
+            if before_body and block.get("type") == "paragraph":
+                text = _plain_block_text(block)
+                style = block.get("style", "body")
+                if template_id == "cn-report" and style in {"abstract", "keywords"}:
+                    if text.lower().startswith(("abstract", "keywords:")) or "英文摘要" in text:
+                        continue
+                if template_id == "en-paper" and style in {"abstract", "keywords"}:
+                    if any("\u4e00" <= char <= "\u9fff" for char in text):
+                        continue
+                if template_id == "en-paper" and _is_course_cover_field(text):
+                    continue
+            filtered.append(block)
+        result["blocks"] = filtered
+    return result
+
+def build_document(source, out, *, template=None, builtin=False, builtin_template=None, metadata=None, csl=None, citation_style=None, root=None):
     from . import bibliography, crossref_gate, released_math, style_extraction, templates, word_engine
     source = Path(source).expanduser().resolve()
     out = output_path(out)
@@ -37,6 +134,16 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
         raise ValueError("文稿输入必须是结构化 JSON 对象。")
     spec.setdefault("schema_version", "2.0")
     spec.setdefault("profile", "CN_REPORT")
+    selected_builtin = None
+    if builtin_template is not None:
+        from . import templates as template_catalog
+        selected = template_catalog.builtin_template(builtin_template)
+        if template is not None:
+            raise ValueError("内置模板与项目模板不能同时使用。")
+        builtin = True
+        selected_builtin = selected
+        spec["profile"] = selected["profile"]
+        spec = _apply_builtin_contract(spec, selected)
     if citation_style is not None:
         if csl is not None:
             raise ValueError("请选择内置引文样式或自定义 CSL，不能同时使用。")
@@ -95,7 +202,12 @@ def build_document(source, out, *, template=None, builtin=False, metadata=None, 
                 staged = styled_thesis
         publish(staged, out)
     return {
-        "status": "PASS", "output": str(out), "template": name,
+        "status": "PASS", "output": str(out),
+        "template": selected_builtin["id"] if selected_builtin else name,
+        "template_name": selected_builtin["name"] if selected_builtin else name,
+        "template_kind": "builtin" if selected_builtin else ("learned" if name else "none"),
+        "template_contract": selected_builtin.get("contract") if selected_builtin else None,
+        "word_profile": spec["profile"],
         "scope": "structured generation; learned template requires visual review",
         "word": {k:v for k,v in report.items() if k != "formula_manifest"},
         "layout": layout, "cross_reference_audit": gate,
@@ -235,10 +347,15 @@ def parser():
     group=b.add_mutually_exclusive_group()
     group.add_argument("--template")
     group.add_argument("--builtin",action="store_true")
+    b.add_argument("--builtin-template", choices=("cn-report", "cn-paper", "en-paper", "中文课程报告", "中文学术论文", "English Academic Paper"), help="选择内置模板目录中的模板")
     b.add_argument("--metadata",type=Path)
     styles=b.add_mutually_exclusive_group()
     styles.add_argument("--csl",type=Path)
     styles.add_argument("--citation-style",choices=("gbt7714-2015","gbt7714-2025"))
+    job=sub.add_parser("run",help="Agent-facing structured manuscript job")
+    job.add_argument("request",type=Path,help="Agent task request JSON")
+    job.add_argument("--workspace",required=True,type=Path)
+    job.add_argument("--out",type=Path)
     m=sub.add_parser("math")
     m.add_argument("source",type=Path)
     m.add_argument("--out",required=True,type=Path)
@@ -381,13 +498,16 @@ def main(argv=None):
                 from . import thesis_plan
                 result=thesis_plan.learn(a.reference,a.base,a.name,read_json(a.review))
             elif a.action=="list":
-                result={"status":"PASS","templates":templates.list_templates(),"default":templates.default_name()}
+                result={"status":"PASS","templates":templates.list_catalog(),"default":templates.default_name(),"builtin_default":"cn-report"}
             elif a.action=="show":
                 result=templates.get(a.name)
             else:
                 result={"status":"PASS","default":templates.set_default(a.name)}
         elif a.cmd=="build":
-            result=build_document(a.source,a.out,template=a.template,builtin=a.builtin,metadata=a.metadata,csl=a.csl,citation_style=a.citation_style)
+            result=build_document(a.source,a.out,template=a.template,builtin=a.builtin,builtin_template=a.builtin_template,metadata=a.metadata,csl=a.csl,citation_style=a.citation_style)
+        elif a.cmd=="run":
+            from .orchestration import run_structured_job
+            result=run_structured_job(read_json(a.request), a.workspace, a.out)
         elif a.cmd in ("word-probe","word-finalize"):
             from . import word_desktop
             result=word_desktop.run("probe",workspace=a.workspace,confirm_idle=a.confirm_idle) if a.cmd=="word-probe" else word_desktop.run("edit" if a.check_edit else "finalize",source=a.source,out=a.out,confirm_idle=a.confirm_idle)

@@ -72,13 +72,30 @@ def create(runtime,workspace,wheels):
     return [str(py),'-I','-X','utf8','-m','paperfit.desktop']
 
 
-def register(dest,prefix,ws,dirs):
+def register(dest,prefix,ws,dirs,target=None):
     dest.mkdir()
     (dest/'docs').mkdir()
     for rel in i.DOCS:shutil.copyfile(ROOT/rel,dest/rel)
-    text=i.installed_skill(prefix[0],'unused')
-    start=text.index('[',text.index('```json'))
-    text=text[:start]+json.dumps(prefix,ensure_ascii=False)+text[text.index('\n```',start):]
+    # The managed and sidecar installers share one launcher contract.  The
+    # launcher is a real file in the Skill bundle, and the Skill carries the
+    # two-item vector ``[python, launch.py]``.  This keeps host discovery and
+    # the development smoke runner on the same invocation path.
+    launcher=dest/'launch.py'
+    launcher.write_text(i.LAUNCHER,encoding='utf8',newline='\n')
+    target_launcher=(Path(target) if target is not None else launcher)
+    vector=[prefix[0],str(target_launcher)]
+    text=i.installed_skill(vector[0],vector[1])
+    # Keep the managed host's long-form operating guidance while using the
+    # shared launcher/run protocol above.  These examples are intentionally
+    # plain text and do not change the executable contract.
+    text += """
+
+## 既有稿件的自主复核补充
+
+- 需要预演时可运行 `format 原稿.docx --diagnose --decisions 决定.json`，读取实际 plan 后再决定是否排版。
+- 版面试排可运行 `layout 已排版.docx --case 本次新目录`，比较真实页面后使用 `--candidate` 验证可逆改动。
+- 决定文件中的定位应包含 `review_id` 和具体依据。学校模板路径仍使用 `format 稿件.docx --reference 模板.docx --rules 复核.json`。
+"""
     text+="""
 ## 处理现有初稿
 
@@ -121,8 +138,9 @@ def register(dest,prefix,ws,dirs):
 """
     (dest/'SKILL.md').write_text(text,encoding='utf8')
     cfg=dict(schema='paperfit-desktop/1',version=i.version(),mode='desktop',math=False,builtin_reformat=True,source_id=source_id(),
-             workspace=str(ws),python=prefix[0],argv=prefix,**{k:str(v) for k,v in dirs.items()},files=m.tree_hashes(dest))
+             workspace=str(ws),python=vector[0],argv=vector,**{k:str(v) for k,v in dirs.items()},files=m.tree_hashes(dest))
     (dest/'install.json').write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf8')
+    return vector
 
 
 def existing(dest,ws,runtimes):
@@ -136,8 +154,22 @@ def existing(dest,ws,runtimes):
     require(runtime.parent==runtimes and re.fullmatch('[a-f0-9]{32}',runtime.name)
             and runtime.resolve()==runtime and py==runtime/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
             and py.is_file(),'Unexpected runtime')
-    prefix=[str(py),'-I','-X','utf8','-m','paperfit.desktop']
-    require(cfg['argv']==prefix and json.loads((runtime/'binding.json').read_text(encoding='utf8'))=={'workspace':str(ws)},'Wrong binding')
+    launcher=dest/'launch.py'
+    configured_launcher=(cfg.get('argv',[None, None])[1] if isinstance(cfg.get('argv'),list) and len(cfg.get('argv'))==2 else None)
+    expected_launcher=Path(configured_launcher) if configured_launcher else launcher
+    canonical=[str(py),str(expected_launcher)]
+    legacy=[str(py),'-I','-X','utf8','-m','paperfit.desktop']
+    require(json.loads((runtime/'binding.json').read_text(encoding='utf8'))=={'workspace':str(ws)},'Wrong binding')
+    if launcher.is_file():
+        prefix=canonical
+        require(cfg['argv']==canonical and launcher.read_text(encoding='utf8')==i.LAUNCHER,
+                'Wrong launcher binding')
+    else:
+        # Existing dev18 managed bundles predate the shared launcher.  They
+        # remain readable during the upgrade preflight and are replaced only
+        # after the candidate passes all checks.
+        prefix=legacy
+        require(cfg['argv']==legacy,'Wrong binding')
     tree=m.tree_hashes(dest)
     tree.pop('install.json')
     require(tree==cfg['files'] and json.dumps(prefix,ensure_ascii=False) in (dest/'SKILL.md').read_text(encoding='utf8'),'Skill modified')
@@ -243,10 +275,19 @@ def migration(ws,dest,state,dirs,runtimes,wheels,before,revision):
             require(before==m.tree_hashes(sandbox['home']),'Template check changed the copy')
         (runtime/'binding.json').write_text(json.dumps({'workspace':str(ws)}),encoding='utf8')
         stage=txn/'candidate'
-        register(stage,prefix,ws,dirs)
-        existing(stage,ws,runtimes)
-        require(sorted(t['name'] for t in listing['templates'])==names and
-                listing['default']==default,'Template compatibility check failed')
+        prefix=register(stage,prefix,ws,dirs,dest/'launch.py')
+        # ``template list`` is the public Agent catalog.  It contains both
+        # package-owned built-ins and user-learned profiles.  Only the latter
+        # belong to the managed home directory and participate in migration
+        # compatibility.  Comparing the whole catalog made every upgrade
+        # fail as soon as a new built-in template was added.
+        prefix=existing(stage,ws,runtimes)
+        user_templates=sorted(
+            t['name'] for t in listing.get('templates', [])
+            if t.get('status') != 'BUILTIN' and t.get('source') != 'package'
+        )
+        require(user_templates==names and
+                listing.get('default')==default,'Template compatibility check failed')
         new=m.tree_hashes(stage)
         record=dict(workspace=str(ws),old=previous,new=new,templates=before,argv=prefix)
         with (folder(runtimes.parent/'transactions')/(key+'.json')).open('x',encoding='utf8') as f:
@@ -258,7 +299,7 @@ def migration(ws,dest,state,dirs,runtimes,wheels,before,revision):
         swapping=True
         m.swap(dest,txn/'previous',stage,txn)
         try:
-            existing(dest,ws,runtimes)
+            prefix=existing(dest,ws,runtimes)
             require(m.tree_hashes(dest)==new and m.tree_hashes(txn/'previous')==previous and
                     before==m.tree_hashes(dirs['home']),'Switch mismatch')
         except Exception:
@@ -305,10 +346,12 @@ def setup(workspace,wheels=None,upgrade=False):
             runtime.mkdir()
             try:
                 prefix=create(runtime,ws,wheels)
-                register(stage,prefix,ws,dirs)
-                listing=verify(existing(stage,ws,runtimes),dirs)
+                prefix=register(stage,prefix,ws,dirs,dest/'launch.py')
+                existing(stage,ws,runtimes)
                 require(revision==source_id() and before==m.tree_hashes(dirs['home']),'Source or template data changed')
                 m.move(stage,dest)
+                prefix=existing(dest,ws,runtimes)
+                listing=verify(prefix,dirs)
             except Exception:
                 if stage.exists():shutil.rmtree(stage)
                 shutil.rmtree(runtime)
